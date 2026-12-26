@@ -336,6 +336,7 @@ planet = NodePath("..")
 follow_viewport_enabled = true
 
 [node name="PaniniScreen" type="ColorRect" parent="PaniniPostProcess" unique_id=2128559373]
+visible = false
 material = SubResource("ShaderMaterial_eq1eu")
 anchors_preset = 15
 anchor_right = 1.0
