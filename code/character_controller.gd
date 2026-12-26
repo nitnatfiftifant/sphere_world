@@ -60,10 +60,6 @@ func _ready() -> void:
 	_initialized = true
 	_update_camera_visual(1.0)
 
-# Пример триггера подбора (можно повесить на Area3D коллектабла)
-func _on_collectible_picked_up(item: ItemData):
-	if character_sheet.apply_collectible(item, 1):
-		print("Подобрано: ", item.display_name, "! Доступно SP: ", character_sheet.skill_points)
 
 func teleport_and_reset(new_pos: Vector3) -> void:
 	global_position = new_pos

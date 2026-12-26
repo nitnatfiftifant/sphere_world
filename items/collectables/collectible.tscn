@@ -1,0 +1,24 @@
+[gd_scene format=3 uid="uid://bd75fcnlk8e5a"]
+
+[ext_resource type="Script" uid="uid://clmf8o1ds6n2h" path="res://items/collectables/collectible.gd" id="1_4h5nk"]
+[ext_resource type="Resource" uid="uid://dswtwp4x7hexf" path="res://resources/items/test_collectible.tres" id="2_8sbcb"]
+
+[sub_resource type="SphereShape3D" id="SphereShape3D_3ba6k"]
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_kvkme"]
+shading_mode = 0
+albedo_color = Color(0.88091743, 0.92839473, 0, 1)
+
+[sub_resource type="SphereMesh" id="SphereMesh_gd2gp"]
+
+[node name="Collectible" type="Area3D" unique_id=1485351728]
+script = ExtResource("1_4h5nk")
+item_data = ExtResource("2_8sbcb")
+metadata/_custom_type_script = "uid://clmf8o1ds6n2h"
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="." unique_id=569490452]
+shape = SubResource("SphereShape3D_3ba6k")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="." unique_id=782669740]
+material_override = SubResource("StandardMaterial3D_kvkme")
+mesh = SubResource("SphereMesh_gd2gp")

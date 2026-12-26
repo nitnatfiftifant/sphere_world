@@ -105,6 +105,7 @@
 [ext_resource type="MultiMesh" uid="uid://bdh2lelo2dvgs" path="res://assets/trees/generated/mmi_41.res" id="101_584hy"]
 [ext_resource type="MultiMesh" uid="uid://dft7mrj2gvn04" path="res://assets/trees/generated/mmi_42.res" id="102_ijs6c"]
 [ext_resource type="MultiMesh" uid="uid://4rblen3n828l" path="res://assets/trees/generated/mmi_43.res" id="103_pfutd"]
+[ext_resource type="PackedScene" uid="uid://bd75fcnlk8e5a" path="res://items/collectables/collectible.tscn" id="106_fj27p"]
 
 [sub_resource type="Environment" id="Environment_world"]
 background_mode = 1
@@ -986,6 +987,9 @@ transform = Transform3D(1, 0, 0, 0, 0.99999994, 0, 0, 0, 0.99999994, 0, 0, 0)
 
 [node name="CSGBakedCollisionShape3D" parent="Builds/Village/House6/GravityPintHelper/House/StaticBody3D" parent_id_path=PackedInt32Array(1753521408, 845056518) index="0" unique_id=175929097]
 shape = SubResource("ConcavePolygonShape3D_5s0bv")
+
+[node name="Collectible" parent="." unique_id=1485351728 instance=ExtResource("106_fj27p")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 9.536743e-07, -496.6767, -10.204874)
 
 [editable path="Player"]
 [editable path="Builds/Village/House/GravityPintHelper/House"]
