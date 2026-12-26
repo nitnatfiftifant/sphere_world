@@ -109,27 +109,27 @@
 
 [sub_resource type="Environment" id="Environment_world"]
 background_mode = 1
-background_color = Color(0.24, 0.27, 0.31, 1)
-ambient_light_source = 2
+ambient_light_source = 1
 ambient_light_color = Color(0.22, 0.24, 0.28, 1)
 ambient_light_energy = 2.8
 reflected_light_source = 2
 tonemap_mode = 3
 tonemap_exposure = 1.25
+ssao_radius = 16.0
+ssao_intensity = 16.0
+ssil_radius = 16.0
 fog_light_color = Color(0.24166, 0.26997858, 0.30396912, 1)
-fog_density = 0.0005
-volumetric_fog_density = 0.0
-volumetric_fog_albedo = Color(0, 0, 0, 1)
-volumetric_fog_emission_energy = 0.0
-volumetric_fog_anisotropy = 0.0
+volumetric_fog_density = 0.001
 volumetric_fog_length = 1024.0
-volumetric_fog_detail_spread = 6.0
-volumetric_fog_sky_affect = 0.0
 volumetric_fog_temporal_reprojection_amount = 0.99
+adjustment_enabled = true
+adjustment_brightness = 2.0
+adjustment_contrast = 1.25
+adjustment_saturation = 2.0
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_eq1eu"]
 shader = ExtResource("3_yy0t1")
-shader_parameter/panini_amount = 0.33200001577
+shader_parameter/panini_amount = 0.3310000157225
 shader_parameter/zoom_compensation = 1.5
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_underwater"]
@@ -332,6 +332,7 @@ script = ExtResource("61_surf")
 planet = NodePath("..")
 
 [node name="PaniniPostProcess" type="CanvasLayer" parent="." unique_id=2082250466]
+visible = false
 follow_viewport_enabled = true
 
 [node name="PaniniScreen" type="ColorRect" parent="PaniniPostProcess" unique_id=2128559373]
@@ -345,6 +346,7 @@ mouse_filter = 2
 
 [node name="UnderwaterLayer" type="CanvasLayer" parent="." unique_id=1258152563]
 layer = 2
+visible = false
 
 [node name="UnderwaterScreen" type="ColorRect" parent="UnderwaterLayer" unique_id=176648316 node_paths=PackedStringArray("planet")]
 material = SubResource("ShaderMaterial_underwater")
@@ -356,7 +358,6 @@ grow_vertical = 2
 mouse_filter = 2
 script = ExtResource("59_uctrl")
 planet = NodePath("../..")
-water_radius = 10000.0
 
 [node name="PSXPostProcess" type="CanvasLayer" parent="." unique_id=1602369433]
 layer = 3
@@ -390,7 +391,6 @@ material_override = SubResource("ShaderMaterial_fc43q")
 mesh = SubResource("SphereMesh_5sooq")
 
 [node name="MeshesTrees" type="Node3D" parent="Level/Bioms" unique_id=2034296908 node_paths=PackedStringArray("palette_node")]
-visible = false
 script = ExtResource("14_5xilp")
 palette_node = NodePath(".")
 mask_texture = ExtResource("7_idjqq")
@@ -756,23 +756,24 @@ multimesh = ExtResource("103_pfutd")
 script = ExtResource("6_44x8d")
 
 [node name="OmniLight3D" type="OmniLight3D" parent="Level/Bioms/SunPivot" unique_id=1191088355]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -267.8244, 0, 0)
 light_energy = 6.897
 light_projector = SubResource("NoiseTexture2D_gii56")
 shadow_enabled = true
 shadow_reverse_cull_face = true
 shadow_blur = 10.0
 omni_range = 4096.0
-omni_attenuation = 0.395
+omni_attenuation = 0.342
 omni_shadow_mode = 0
 
 [node name="MeshInstance3D2" type="MeshInstance3D" parent="Level/Bioms/SunPivot" unique_id=1006425774]
-transform = Transform3D(-4.371139e-08, 1, 0, -1, -4.371139e-08, 0, 0, 0, 1, 0, 0, 0)
+transform = Transform3D(-4.371139e-08, 1, 0, -1, -4.371139e-08, 0, 0, 0, 1, -267.8244, 0, 0)
 material_override = SubResource("ShaderMaterial_sun")
 cast_shadow = 0
 mesh = SubResource("SphereMesh_xr58e")
 
 [node name="Moon" type="CSGCombiner3D" parent="Level/Bioms/SunPivot" unique_id=1800530366]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -122.97376, 0)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -267.8244, -122.97376, 0)
 use_collision = true
 
 [node name="CSGSphere3D" type="CSGSphere3D" parent="Level/Bioms/SunPivot/Moon" unique_id=2010203491]
@@ -809,7 +810,7 @@ radial_segments = 24
 rings = 12
 
 [node name="Moon2" type="CSGCombiner3D" parent="Level/Bioms/SunPivot" unique_id=1352319785]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 24.380325, -56.528175, 67.07603)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -243.44408, -56.528175, 67.07603)
 use_collision = true
 
 [node name="CSGSphere3D2" type="CSGSphere3D" parent="Level/Bioms/SunPivot/Moon2" unique_id=2058486918]
@@ -826,7 +827,7 @@ radial_segments = 24
 rings = 12
 
 [node name="Moon3" type="CSGCombiner3D" parent="Level/Bioms/SunPivot" unique_id=1006410940]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 49.39845, 5.775917, -37.079685)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -218.42595, 5.775917, -37.079685)
 use_collision = true
 
 [node name="CSGSphere3D2" type="CSGSphere3D" parent="Level/Bioms/SunPivot/Moon3" unique_id=1002427293]
@@ -843,7 +844,7 @@ radial_segments = 24
 rings = 12
 
 [node name="Moon5" type="CSGCombiner3D" parent="Level/Bioms/SunPivot" unique_id=228843440]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -68.84708, -47.91536, 54.477577)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -336.67148, -47.91536, 54.477577)
 use_collision = true
 
 [node name="CSGSphere3D2" type="CSGSphere3D" parent="Level/Bioms/SunPivot/Moon5" unique_id=1315728176]
@@ -860,7 +861,7 @@ radial_segments = 24
 rings = 12
 
 [node name="Moon4" type="CSGCombiner3D" parent="Level/Bioms/SunPivot" unique_id=2089802668]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -70.40756, 40.19101, -24.482449)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -338.23196, 40.19101, -24.482449)
 use_collision = true
 
 [node name="CSGSphere3D2" type="CSGSphere3D" parent="Level/Bioms/SunPivot/Moon4" unique_id=715817760]
