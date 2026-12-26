@@ -426,19 +426,19 @@ CLASSES = (
 
 
 def register():
-
     for cls in CLASSES:
         bpy.utils.register_class(cls)
 
-    bpy.types.Scene.swpb_settings = bpy.props.PointerProperty(
-        type=SWPB_Settings
-    )
-
+    if not bpy.app.timers.is_registered(auto_commit_timer):
+        bpy.app.timers.register(
+            auto_commit_timer,
+            first_interval=1.0,
+            persistent=True
+        )
 
 def unregister():
-
-    if hasattr(bpy.types.Scene, "swpb_settings"):
-        del bpy.types.Scene.swpb_settings
+    if bpy.app.timers.is_registered(auto_commit_timer):
+        bpy.app.timers.unregister(auto_commit_timer)
 
     for cls in reversed(CLASSES):
         bpy.utils.unregister_class(cls)

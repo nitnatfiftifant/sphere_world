@@ -42,19 +42,32 @@ func _physics_process(delta: float) -> void:
 
 
 func _align_to_up(target_up: Vector3, delta: float) -> void:
-	var current_up := global_transform.basis.y.normalized()
-	var dot := current_up.dot(target_up)
-	var q: Quaternion
-	if dot < -0.9999:
-		var fallback_axis := global_transform.basis.x.normalized()
-		if fallback_axis.length_squared() < 0.001:
-			fallback_axis = Vector3.RIGHT
-		q = Quaternion(fallback_axis, PI)
-	else:
-		q = Quaternion(current_up, target_up)
-
-	var step_q := Quaternion.IDENTITY.slerp(q, clampf(align_speed * delta, 0.0, 1.0))
-	global_transform.basis = (Basis(step_q) * global_transform.basis).orthonormalized()
+	var current_basis := global_transform.basis
+	var current_up := current_basis.y.normalized()
+	
+	# Если отклонение минимально, не делаем ничего (экономим ресурсы и избегаем микро-дрожания)
+	if current_up.dot(target_up) > 0.9999:
+		return
+	
+	# Находим ось вращения (горизонтальная ось, вокруг которой нужно наклонить персонажа)
+	var axis := current_up.cross(target_up).normalized()
+	
+	# Если ось вырождена (смотрим прямо в центр или от центра), пропускаем
+	if axis.length_squared() < 0.001:
+		return
+		
+	var angle := acos(clamp(current_up.dot(target_up), -1.0, 1.0))
+	
+	# Создаем кватернион кратчайшего поворота от текущего UP к целевому UP
+	var q := Quaternion(axis, angle)
+	
+	# Вычисляем целевой базис
+	var target_basis := (Basis(q) * current_basis).orthonormalized()
+	
+	# ПЛАВНО интерполируем текущий базис к целевому.
+	# slerp корректно обрабатывает вращение, не ломая локальный pitch камеры, 
+	# так как камера является дочерним объектом и сохраняет свой локальный поворот относительно тела.
+	global_transform.basis = current_basis.slerp(target_basis, clampf(align_speed * delta, 0.0, 1.0))
 
 
 # Вызывается из инспектора — мгновенно выравнивает по поверхности

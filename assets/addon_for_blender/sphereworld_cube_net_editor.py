@@ -1,10 +1,10 @@
 bl_info = {
     "name": "SphereWorld Cube Net Editor",
     "author": "SphereWorld project",
-    "version": (0, 3, 0),
+    "version": (0, 5, 0),
     "blender": (4, 5, 0),
     "location": "View3D > Sidebar > SphereWorld",
-    "description": "Edit a cube-net planet with shared seam data and reversible radial preview edits",
+    "description": "Edit a cube-net planet with a welded sphere preview and reversible radial sculpt transfer",
     "category": "Mesh",
 }
 
@@ -25,30 +25,130 @@ Seam workflow:
   point attributes: swb_cube_x/y/z.
 - The six face grids necessarily contain duplicated vertices at cube seams.
 - "Sync Seams" uses a stored last-synced height per boundary vertex to detect
-  which region changed. It shares that edit with its neighboring region, then
-  blends the first few rows to reduce slope breaks across seams.
+  which region changed and copies the agreed value to the neighboring regions.
+  It never modifies the interior rows next to the seam.
 - The welded sphere preview stores cube-lattice point identities. Radial sculpt
   changes made on the sphere can therefore be transferred back to the flat net.
   Tangential movement is not representable by the radial height-field.
 - Switching between Flat Net and Sphere performs the corresponding transfer
   and seam reconciliation before rebuilding the view.
+- Radial sculpt edits on the sphere are automatically committed to the six
+  source regions when the user leaves Sculpt Mode.
 
 The cube net has cut edges because a closed cube surface cannot be unfolded
 into a plane without cuts. Those pairs are synchronized by the same operation.
 """
 
 import bpy
-import bmesh
 from mathutils import Vector
-from mathutils.kdtree import KDTree
 from bpy.props import FloatProperty, IntProperty, BoolProperty
 
 
-ADDON_VERSION = (0, 3, 0)
+ADDON_VERSION = (0, 5, 0)
 NODE_GROUP_PREFIX = "SWB_CubeNet_v2_"
 MODIFIER_NAME = "SWB Cube-Sphere Projection"
 COLLECTION_BASE_NAME = "SWB_Planet"
 SEAM_BASELINE_ATTR = "swb_seam_baseline_z"
+
+# Auto-commit runtime state. Blender's sculpt mesh is stable after leaving
+# Sculpt Mode, so a lightweight timer detects that transition and runs the
+# normal undoable commit operator outside Blender's depsgraph callbacks.
+_AUTO_COMMIT_INTERVAL = 0.1
+_AUTO_COMMIT_LAST_MODE = {}
+_AUTO_COMMIT_PENDING = set()
+
+
+def _auto_commit_sphere_preview(obj):
+    """Run the undoable commit operator with the preview as active object."""
+    context = bpy.context
+    with context.temp_override(
+        active_object=obj,
+        object=obj,
+        selected_objects=[obj],
+        selected_editable_objects=[obj],
+    ):
+        # Check the overridden context, not whichever object happened to be
+        # active in the user's current editor when the timer fired.
+        if context.mode != "OBJECT":
+            raise RuntimeError(
+                f"Sphere sculpt commit requires Object Mode, got {context.mode}"
+            )
+        result = bpy.ops.swb.commit_sphere_sculpt("EXEC_DEFAULT")
+
+    if "FINISHED" not in result:
+        raise RuntimeError(f"Commit operator returned {result}")
+
+
+def _sphere_sculpt_auto_commit_watchdog():
+    """Detect leaving Sculpt Mode and automatically commit radial edits."""
+    live_pointers = set()
+
+    for obj in list(bpy.data.objects):
+        try:
+            if not obj.get("swb_is_sphere_preview", False):
+                continue
+            pointer = obj.as_pointer()
+            live_pointers.add(pointer)
+            current_mode = obj.mode
+        except (ReferenceError, RuntimeError):
+            continue
+
+        previous_mode = _AUTO_COMMIT_LAST_MODE.get(pointer)
+        if previous_mode is None:
+            _AUTO_COMMIT_LAST_MODE[pointer] = current_mode
+            continue
+
+        if previous_mode == "SCULPT" and current_mode != "SCULPT":
+            # Keep the commit pending if the user moved directly into Edit
+            # Mode. The mesh datablock is safe to read once the object returns
+            # to Object Mode.
+            _AUTO_COMMIT_PENDING.add(pointer)
+
+        _AUTO_COMMIT_LAST_MODE[pointer] = current_mode
+
+        if pointer in _AUTO_COMMIT_PENDING and current_mode == "OBJECT":
+            _AUTO_COMMIT_PENDING.discard(pointer)
+            try:
+                _auto_commit_sphere_preview(obj)
+            except Exception as exc:
+                collection = get_planet_collection(obj)
+                message = f"Automatic Sphere Sculpt commit failed: {exc}"
+                if collection is not None:
+                    collection["swb_last_auto_commit_status"] = message
+                print(f"[SphereWorld] {message}")
+
+    # Drop runtime state for deleted or replaced preview objects.
+    stale = set(_AUTO_COMMIT_LAST_MODE) - live_pointers
+    for pointer in stale:
+        _AUTO_COMMIT_LAST_MODE.pop(pointer, None)
+        _AUTO_COMMIT_PENDING.discard(pointer)
+
+    return _AUTO_COMMIT_INTERVAL
+
+
+def _start_sphere_sculpt_auto_commit():
+    _AUTO_COMMIT_LAST_MODE.clear()
+    _AUTO_COMMIT_PENDING.clear()
+    for obj in bpy.data.objects:
+        if obj.get("swb_is_sphere_preview", False):
+            try:
+                _AUTO_COMMIT_LAST_MODE[obj.as_pointer()] = obj.mode
+            except (ReferenceError, RuntimeError):
+                pass
+
+    if not bpy.app.timers.is_registered(_sphere_sculpt_auto_commit_watchdog):
+        bpy.app.timers.register(
+            _sphere_sculpt_auto_commit_watchdog,
+            first_interval=_AUTO_COMMIT_INTERVAL,
+            persistent=True,
+        )
+
+
+def _stop_sphere_sculpt_auto_commit():
+    if bpy.app.timers.is_registered(_sphere_sculpt_auto_commit_watchdog):
+        bpy.app.timers.unregister(_sphere_sculpt_auto_commit_watchdog)
+    _AUTO_COMMIT_LAST_MODE.clear()
+    _AUTO_COMMIT_PENDING.clear()
 
 # Fixed cube axis and sign for each face. The sign points out from the cube.
 FACE_NORMAL_AXIS = {
@@ -453,17 +553,13 @@ def smooth_falloff(t):
 
 
 def sync_planet_seams(collection):
-    """Synchronize cube-face seams and smooth the first derivative across them.
+    """Synchronize only duplicated boundary heights; never reshape inner rows.
 
-    The seam baseline is a tiny shared-data registry stored as a point attribute
-    on every source region. If only one side changed since the last sync, that
-    side becomes the new seam value. If both sides changed, their values are
-    averaged. This avoids the old max-absolute-value rule, which could keep an
-    outdated sculpt stroke forever.
-
-    After boundary positions match (C0), a configurable band adjusts the first
-    few rows so the cross-seam slope also agrees approximately (C1). The
-    correction fades smoothly to zero inside each region.
+    Previous versions also modified the first few rows next to every seam to
+    force matching derivatives. That could visibly pull/compress terrain and
+    was not stable under repeated syncs. In this version the source data is
+    only reconciled at shared cube-lattice coordinates. The spherical preview
+    is built as one welded mesh, so smooth vertex normals are shared naturally.
     """
     faces = iter_planet_faces(collection)
     if len(faces) != 6:
@@ -472,12 +568,8 @@ def sync_planet_seams(collection):
     resolution = int(collection.get("swb_resolution", 0))
     if resolution < 2:
         raise RuntimeError("Invalid planet resolution")
-    blend_rows = int(collection.get("swb_seam_blend_rows", 4))
-    blend_rows = max(1, min(blend_rows, max(1, resolution // 3)))
-    radius = float(collection.get("swb_planet_radius", 1000.0))
 
     seam_groups = {}
-    face_maps = {}
     baseline_missing = set()
 
     for obj in faces:
@@ -494,14 +586,10 @@ def sync_planet_seams(collection):
                 f"Seam data missing on {obj.name}. Recreate this planet with the updated add-on."
             )
 
-        x_values, y_values, z_values = [
-            [item.value for item in attribute.data] for attribute in attrs
-        ]
-        if not (len(x_values) == len(y_values) == len(z_values) == len(mesh.vertices)):
+        values = [[item.value for item in attribute.data] for attribute in attrs]
+        if any(len(axis_values) != len(mesh.vertices) for axis_values in values):
             raise RuntimeError(f"Seam attribute size mismatch on {obj.name}")
-
-        keys = list(zip(x_values, y_values, z_values))
-        face_maps[face_id] = {tuple(key): index for index, key in enumerate(keys)}
+        keys = list(zip(*values))
 
         baseline = mesh.attributes.get(SEAM_BASELINE_ATTR)
         if baseline is None or len(baseline.data) != len(mesh.vertices):
@@ -511,139 +599,57 @@ def sync_planet_seams(collection):
                 domain="POINT",
             )
             for index, item in enumerate(baseline.data):
-                item.value = mesh.vertices[index].co.z
-            baseline_missing.add(face_id)
+                item.value = float(mesh.vertices[index].co.z)
+            baseline_missing.add(obj.name)
 
         for index, key in enumerate(keys):
-            if sum(abs(component) == resolution for component in key) < 2:
-                continue
-            seam_groups.setdefault(tuple(key), []).append((face_id, obj, index))
+            # Two fixed cube coordinates identify an edge; three identify a corner.
+            if sum(abs(component) == resolution for component in key) >= 2:
+                seam_groups.setdefault(tuple(key), []).append((obj, index))
 
-    # First restore one canonical height per physical seam point.
-    seam_points = {}
     changed_count = 0
+    paired_edge_points = 0
+
     for key, members in seam_groups.items():
         if len(members) < 2:
             continue
+        if len(members) == 2:
+            paired_edge_points += 1
 
-        current = [obj.data.vertices[index].co.z for _fid, obj, index in members]
-        baselines = []
-        changed_members = []
-        for face_id, obj, index in members:
-            baseline_attr = obj.data.attributes.get(SEAM_BASELINE_ATTR)
-            if baseline_attr is None:
-                raise RuntimeError(f"Seam baseline missing on {obj.name}")
-            old_value = float(baseline_attr.data[index].value)
-            baselines.append(old_value)
-            value = float(obj.data.vertices[index].co.z)
-            if abs(value - old_value) > 1.0e-6:
-                changed_members.append(value)
+        current_values = [float(obj.data.vertices[index].co.z) for obj, index in members]
+        changed_values = []
+        old_baselines = []
+        for obj, index in members:
+            baseline = obj.data.attributes.get(SEAM_BASELINE_ATTR)
+            old = float(baseline.data[index].value)
+            old_baselines.append(old)
+            current = float(obj.data.vertices[index].co.z)
+            if abs(current - old) > 1.0e-6:
+                changed_values.append(current)
 
-        if any(face_id in baseline_missing for face_id, _obj, _index in members):
-            # Migration path for planets made by v0.2: preserve the strongest
-            # existing border displacement once, then establish a baseline.
-            target = max(current, key=lambda value: abs(value))
-        elif len(changed_members) == 1:
-            target = changed_members[0]
-        elif len(changed_members) > 1:
-            target = sum(changed_members) / len(changed_members)
+        if any(obj.name in baseline_missing for obj, _index in members):
+            # Migration from older files without a baseline: keep the largest
+            # existing displacement rather than flattening previously sculpted data.
+            target = max(current_values, key=lambda value: abs(value))
+        elif len(changed_values) == 1:
+            target = changed_values[0]
+        elif len(changed_values) > 1:
+            target = sum(changed_values) / len(changed_values)
         else:
-            target = sum(baselines) / len(baselines)
+            target = sum(old_baselines) / len(old_baselines)
 
-        seam_points[key] = target
-        for face_id, obj, index in members:
+        for obj, index in members:
             vertex = obj.data.vertices[index]
-            if abs(vertex.co.z - target) > 1.0e-7:
+            if abs(float(vertex.co.z) - target) > 1.0e-7:
                 vertex.co.z = target
                 changed_count += 1
             obj.data.attributes.get(SEAM_BASELINE_ATTR).data[index].value = target
-
-    # Then enforce a compatible slope on both sides of each physical cube edge.
-    # Corrections are accumulated before applying, because blend bands can
-    # overlap near cube corners.
-    corrections = {}
-    edge_point_count = 0
-
-    for key, members in seam_groups.items():
-        # Exactly two fixed cube coordinates means an edge point, not a corner.
-        if sum(abs(component) == resolution for component in key) != 2:
-            continue
-        if len(members) != 2:
-            continue
-
-        (face_a, obj_a, index_a), (face_b, obj_b, index_b) = members
-        axis_a, sign_a = FACE_NORMAL_AXIS[face_a]
-        axis_b, sign_b = FACE_NORMAL_AXIS[face_b]
-        lookup_a = face_maps[face_a]
-        lookup_b = face_maps[face_b]
-        h0 = float(obj_a.data.vertices[index_a].co.z)
-
-        # Move inward on face A by relaxing face B's fixed axis, and vice versa.
-        key_a_1 = list(key)
-        key_b_1 = list(key)
-        key_a_1[axis_b] -= sign_b * 2
-        key_b_1[axis_a] -= sign_a * 2
-        key_a_1 = tuple(key_a_1)
-        key_b_1 = tuple(key_b_1)
-        index_a_1 = lookup_a.get(key_a_1)
-        index_b_1 = lookup_b.get(key_b_1)
-        if index_a_1 is None or index_b_1 is None:
-            continue
-
-        h_a_1 = float(obj_a.data.vertices[index_a_1].co.z)
-        h_b_1 = float(obj_b.data.vertices[index_b_1].co.z)
-
-        dir_edge = cube_to_sphere_direction(key, resolution)
-        dir_a = cube_to_sphere_direction(key_a_1, resolution)
-        dir_b = cube_to_sphere_direction(key_b_1, resolution)
-        distance_a = radius * dir_edge.angle(dir_a)
-        distance_b = radius * dir_edge.angle(dir_b)
-        total_distance = max(distance_a + distance_b, 1.0e-8)
-
-        # A single shared derivative across the edge. Side A is treated as the
-        # negative side of the local seam coordinate, side B as the positive.
-        slope = (h_b_1 - h_a_1) / total_distance
-        target_a_1 = h0 - slope * distance_a
-        target_b_1 = h0 + slope * distance_b
-        delta_a = target_a_1 - h_a_1
-        delta_b = target_b_1 - h_b_1
-
-        if abs(delta_a) < 1.0e-7 and abs(delta_b) < 1.0e-7:
-            continue
-
-        for layer in range(1, blend_rows + 1):
-            if layer == 1:
-                weight = 1.0
-            elif blend_rows == 1:
-                weight = 0.0
-            else:
-                weight = smooth_falloff((layer - 1) / float(blend_rows - 1))
-            if weight <= 1.0e-6:
-                continue
-
-            layer_key_a = list(key)
-            layer_key_b = list(key)
-            layer_key_a[axis_b] -= sign_b * 2 * layer
-            layer_key_b[axis_a] -= sign_a * 2 * layer
-            layer_key_a = tuple(layer_key_a)
-            layer_key_b = tuple(layer_key_b)
-            index_a = lookup_a.get(layer_key_a)
-            index_b = lookup_b.get(layer_key_b)
-            if index_a is None or index_b is None:
-                continue
-
-            corrections.setdefault((obj_a, index_a), []).append(delta_a * weight)
-            corrections.setdefault((obj_b, index_b), []).append(delta_b * weight)
-        edge_point_count += 1
-
-    for (obj, index), deltas in corrections.items():
-        obj.data.vertices[index].co.z += sum(deltas) / len(deltas)
 
     for obj in faces:
         obj.data.update()
         obj.data.update_tag()
 
-    return len(seam_points), changed_count, edge_point_count, len(corrections)
+    return len(seam_groups), changed_count, paired_edge_points, 0
 
 
 def find_sphere_preview(collection):
@@ -654,13 +660,13 @@ def find_sphere_preview(collection):
 
 
 def build_sphere_preview(collection, context):
-    """Build one welded spherical mesh and preserve source-vertex identities.
+    """Build a truly welded sphere preview directly from cube-lattice keys.
 
-    The preview is intentionally a separate object so it can be sculpted as a
-    continuous surface. Its cube-lattice attributes allow radial sculpt changes
-    to be transferred back to the six flat source regions when returning to the
-    net. Tangential displacement is not representable by this height-field
-    parameterization and is reported during transfer.
+    Each physical cube-surface sample is created exactly once, including all
+    face boundaries and corners. This avoids positional weld tolerances and
+    prevents a seam from splitting when two source regions have tiny height
+    differences. Boundary values are reconciled before the mesh is generated.
+    All polygons are oriented toward the planet centre (inward normals).
     """
     faces = iter_planet_faces(collection)
     if len(faces) != 6:
@@ -671,12 +677,13 @@ def build_sphere_preview(collection, context):
     if resolution < 2 or radius <= 0.001:
         raise RuntimeError("Invalid planet resolution or radius")
 
-    vertices = []
-    polygons = []
-    cube_x = []
-    cube_y = []
-    cube_z = []
-    offset = 0
+    # Make duplicate source-edge values agree before constructing shared vertices.
+    sync_planet_seams(collection)
+
+    key_to_index = {}
+    unique_keys = []
+    height_samples = {}
+    face_vertex_keys = {}
 
     for source in faces:
         mesh = source.data
@@ -688,56 +695,62 @@ def build_sphere_preview(collection, context):
         x_values, y_values, z_values = [
             [item.value for item in attribute.data] for attribute in attrs
         ]
+        if any(len(values) != len(mesh.vertices) for values in (x_values, y_values, z_values)):
+            raise RuntimeError(f"Cube-lattice attribute size mismatch on {source.name}")
 
+        keys = []
         for index, vertex in enumerate(mesh.vertices):
-            key = (x_values[index], y_values[index], z_values[index])
-            direction = cube_to_sphere_direction(key, resolution)
-            radial_distance = max(0.001, radius + float(vertex.co.z))
-            vertices.append(direction * radial_distance)
-            cube_x.append(key[0])
-            cube_y.append(key[1])
-            cube_z.append(key[2])
+            key = (int(x_values[index]), int(y_values[index]), int(z_values[index]))
+            keys.append(key)
+            if key not in key_to_index:
+                key_to_index[key] = len(unique_keys)
+                unique_keys.append(key)
+            height_samples.setdefault(key, []).append(float(vertex.co.z))
+        face_vertex_keys[source.name] = keys
 
-        for polygon in mesh.polygons:
-            polygons.append(tuple(offset + index for index in polygon.vertices))
-        offset += len(mesh.vertices)
+    # Shared keys become one actual mesh vertex, not duplicated vertices that
+    # merely happen to occupy the same position.
+    vertices = []
+    for key in unique_keys:
+        direction = cube_to_sphere_direction(key, resolution)
+        samples = height_samples[key]
+        height = sum(samples) / len(samples)
+        radial_distance = max(0.001, radius + height)
+        vertices.append(tuple(direction * radial_distance))
+
+    polygons = []
+    # The cube-net face mappings are authored so the source winding is already
+    # inward on all six sides. Preserve that order; reversing selected faces
+    # would create half an inside-out sphere.
+    for source in faces:
+        keys = face_vertex_keys[source.name]
+        for polygon in source.data.polygons:
+            indices = [key_to_index[keys[local_index]] for local_index in polygon.vertices]
+            if len(indices) >= 3:
+                polygons.append(tuple(indices))
+
+    # A cube surface with N segments per edge has V=6N^2+2, F=6N^2,
+    # and E=12N^2. Check edge incidence before accepting the preview mesh.
+    edge_use = {}
+    for polygon in polygons:
+        for edge_index in range(len(polygon)):
+            a = polygon[edge_index]
+            b = polygon[(edge_index + 1) % len(polygon)]
+            edge = (a, b) if a < b else (b, a)
+            edge_use[edge] = edge_use.get(edge, 0) + 1
+    bad_edges = sum(1 for uses in edge_use.values() if uses != 2)
+    expected_vertices = 6 * resolution * resolution + 2
+    expected_faces = 6 * resolution * resolution
+    if len(vertices) != expected_vertices or len(polygons) != expected_faces or bad_edges:
+        raise RuntimeError(
+            "Generated sphere topology is not closed/manifold "
+            f"(V={len(vertices)}/{expected_vertices}, F={len(polygons)}/{expected_faces}, "
+            f"bad edges={bad_edges}). Check face lattice definitions."
+        )
 
     preview_mesh = bpy.data.meshes.new("SWB_SpherePreviewMesh")
     preview_mesh.from_pydata(vertices, [], polygons)
-    preview_mesh.update()
-
-    # Remember the lattice key by the exact pre-weld position. We add the point
-    # attributes only after welding, avoiding BMesh custom-data interpolation
-    # changing integer seam identities.
-    input_keys = list(zip(cube_x, cube_y, cube_z))
-    source_tree = KDTree(len(vertices))
-    for index, position in enumerate(vertices):
-        source_tree.insert(position, index)
-    source_tree.balance()
-
-    # Weld the 12 cube edges and 8 corners into one continuous surface.
-    bm = bmesh.new()
-    try:
-        bm.from_mesh(preview_mesh)
-        merge_distance = max(1.0e-9, radius * 1.0e-7)
-        bmesh.ops.remove_doubles(bm, verts=list(bm.verts), dist=merge_distance)
-        bm.normal_update()
-        bm.to_mesh(preview_mesh)
-    finally:
-        bm.free()
-
-    # Recover the unique source lattice key for each welded vertex and store it
-    # as ordinary mesh point attributes for the reverse transfer operation.
-    welded_keys = []
-    identity_tolerance = max(1.0e-8, radius * 2.0e-7)
-    for vertex in preview_mesh.vertices:
-        _nearest_position, source_index, distance = source_tree.find(vertex.co)
-        if source_index < 0 or distance > identity_tolerance:
-            bpy.data.meshes.remove(preview_mesh)
-            raise RuntimeError(
-                "Could not recover a source vertex identity after welding the sphere preview"
-            )
-        welded_keys.append(input_keys[source_index])
+    preview_mesh.update(calc_edges=True)
 
     for attr_name, axis in (("swb_cube_x", 0), ("swb_cube_y", 1), ("swb_cube_z", 2)):
         attribute = preview_mesh.attributes.new(
@@ -745,12 +758,23 @@ def build_sphere_preview(collection, context):
             type="INT",
             domain="POINT",
         )
-        for item, key in zip(attribute.data, welded_keys):
+        for item, key in zip(attribute.data, unique_keys):
             item.value = key[axis]
 
     for polygon in preview_mesh.polygons:
         polygon.use_smooth = True
     preview_mesh.update()
+
+    # Sanity-check the actual mesh normals: the average face normal must point
+    # toward the origin. This catches accidental face-winding regressions.
+    orientation_score = 0.0
+    for polygon in preview_mesh.polygons:
+        orientation_score += polygon.normal.dot(polygon.center) * polygon.area
+    if orientation_score >= 0.0:
+        bpy.data.meshes.remove(preview_mesh)
+        raise RuntimeError(
+            "Sphere preview normals are not inward-facing. Refusing to create an incorrectly oriented sphere."
+        )
 
     preview = find_sphere_preview(collection)
     if preview is None:
@@ -770,7 +794,9 @@ def build_sphere_preview(collection, context):
     preview.hide_select = False
     preview["swb_is_sphere_preview"] = True
     preview["swb_planet_radius"] = radius
-    preview["swb_preview_mapping_version"] = 1
+    preview["swb_preview_mapping_version"] = 2
+    preview["swb_preview_vertex_count"] = len(vertices)
+    preview["swb_preview_face_count"] = len(polygons)
 
     for source in faces:
         source.hide_set(True)
@@ -780,18 +806,26 @@ def build_sphere_preview(collection, context):
 
 
 def apply_sphere_preview_to_sources(collection, context):
-    """Copy radial height edits from the welded sphere back to flat source faces."""
+    """Commit radial displacement from the spherical mesh to source face Z values."""
     preview = find_sphere_preview(collection)
     if preview is None or preview.data is None:
-        return 0, 0, "No spherical preview exists; nothing to transfer."
+        return 0, 0.0, "No spherical preview exists; nothing to transfer."
 
     attrs = [preview.data.attributes.get(name) for name in (
         "swb_cube_x", "swb_cube_y", "swb_cube_z"
     )]
     if any(attribute is None for attribute in attrs):
-        return 0, 0, (
-            "This preview was created by an older add-on version and has no source mapping. "
-            "Its sculpt edits cannot be transferred reliably; source-face edits are still intact."
+        return 0, 0.0, (
+            "The sphere no longer has its source-vertex map. Topology-changing tools "
+            "such as voxel remesh or Dyntopo can discard that map; this sculpt pass "
+            "cannot be transferred automatically. Use topology-preserving brushes."
+        )
+
+    if any(attribute.domain != "POINT" or len(attribute.data) != len(preview.data.vertices)
+           for attribute in attrs):
+        return 0, 0.0, (
+            "The sphere's source-vertex map is incomplete or has a different vertex count. "
+            "Its edits were not transferred to avoid corrupting the flat regions."
         )
 
     resolution = int(collection.get("swb_resolution", 0))
@@ -800,20 +834,30 @@ def apply_sphere_preview_to_sources(collection, context):
         [item.value for item in attribute.data] for attribute in attrs
     ]
 
-    heights = {}
+    height_samples = {}
     max_angle = 0.0
     for index, vertex in enumerate(preview.data.vertices):
-        key = (x_values[index], y_values[index], z_values[index])
+        key = (int(x_values[index]), int(y_values[index]), int(z_values[index]))
+        # The planet centre is the world origin. Include the object transform so
+        # accidental object-level transforms are not silently mistaken for height.
         world_position = preview.matrix_world @ vertex.co
         radial_distance = world_position.length
         if radial_distance < 1.0e-8:
             continue
-        heights[key] = radial_distance - radius
+        height_samples.setdefault(key, []).append(radial_distance - radius)
 
         expected_direction = cube_to_sphere_direction(key, resolution)
         actual_direction = world_position.normalized()
-        angle = expected_direction.angle(actual_direction)
-        max_angle = max(max_angle, angle)
+        max_angle = max(max_angle, expected_direction.angle(actual_direction))
+
+    # Older preview meshes could still contain duplicate boundary vertices.
+    # Average their samples during migration instead of letting whichever
+    # duplicate happened to be iterated last overwrite the others.
+    heights = {
+        key: sum(values) / len(values)
+        for key, values in height_samples.items()
+        if values
+    }
 
     updated = 0
     for source in iter_planet_faces(collection):
@@ -826,22 +870,28 @@ def apply_sphere_preview_to_sources(collection, context):
         sx, sy, sz = [
             [item.value for item in attribute.data] for attribute in source_attrs
         ]
+        if any(len(values) != len(mesh.vertices) for values in (sx, sy, sz)):
+            raise RuntimeError(f"Cube-lattice attribute size mismatch on {source.name}")
+
         for index, key in enumerate(zip(sx, sy, sz)):
             height = heights.get(tuple(key))
             if height is None:
                 continue
-            if abs(mesh.vertices[index].co.z - height) > 1.0e-7:
+            if abs(float(mesh.vertices[index].co.z) - height) > 1.0e-7:
                 mesh.vertices[index].co.z = height
                 updated += 1
         mesh.update()
         mesh.update_tag()
 
     angle_degrees = max_angle * 57.29577951308232
-    note = "Radial sculpt changes transferred to the flat regions."
+    if updated:
+        note = f"Committed radial sculpt to source regions ({updated} vertex values updated)."
+    else:
+        note = "No radial height differences found; source regions were already up to date."
     if angle_degrees > 0.5:
         note += (
-            f" Warning: the preview contains up to {angle_degrees:.2f} degrees of "
-            "tangential movement; the flat height-field stores radial displacement only."
+            f" Warning: maximum tangential deviation is {angle_degrees:.2f} degrees. "
+            "Only radial displacement can be represented in the flat height-field."
         )
     return updated, angle_degrees, note
 
@@ -895,7 +945,6 @@ class SWB_OT_CreateCubeNetPlanet(bpy.types.Operator):
         collection["swb_planet_radius"] = planet_radius
         collection["swb_grid_radius"] = planet_radius
         collection["swb_resolution"] = resolution
-        collection["swb_seam_blend_rows"] = int(scene.swbcn_seam_blend_rows)
         collection["swb_projected"] = True
 
         created_objects = []
@@ -987,7 +1036,6 @@ class SWB_OT_SyncPlanetSeams(bpy.types.Operator):
             return {"CANCELLED"}
         transfer_note = ""
         try:
-            collection["swb_seam_blend_rows"] = int(context.scene.swbcn_seam_blend_rows)
             if bool(collection.get("swb_projected", True)):
                 _updated, _angle, transfer_note = apply_sphere_preview_to_sources(collection, context)
             point_count, changed_count, edge_count, blended_count = sync_planet_seams(collection)
@@ -999,8 +1047,8 @@ class SWB_OT_SyncPlanetSeams(bpy.types.Operator):
             return {"CANCELLED"}
         self.report(
             {"INFO"},
-            f"Synced {point_count} seam points / {edge_count} edge samples; "
-            f"blended {blended_count} vertices. {transfer_note}",
+            f"Synced {point_count} seam points / {edge_count} shared edge samples; "
+            f"updated {changed_count} duplicated border vertices. {transfer_note}",
         )
         return {"FINISHED"}
 
@@ -1027,7 +1075,6 @@ class SWB_OT_SetPlanetDisplay(bpy.types.Operator):
 
         transfer_note = ""
         try:
-            collection["swb_seam_blend_rows"] = int(context.scene.swbcn_seam_blend_rows)
             was_projected = bool(collection.get("swb_projected", True))
 
             # If the user sculpted the welded preview, preserve its radial
@@ -1048,8 +1095,8 @@ class SWB_OT_SetPlanetDisplay(bpy.types.Operator):
                 preview.select_set(True)
                 context.view_layer.objects.active = preview
             else:
-                # This is the critical round-trip step: preview edits are copied
-                # to source heights first, then seam data is reconciled and blended.
+                # Preview edits are copied to source heights before the flat
+                # source regions are shown. Seam sync changes boundary duplicates only.
                 point_count, changed_count, edge_count, blended_count = sync_planet_seams(collection)
                 for face in faces:
                     modifier = find_projection_modifier(face)
@@ -1114,6 +1161,40 @@ class SWB_OT_UpdatePlanetRadius(bpy.types.Operator):
             return {"CANCELLED"}
 
         self.report({"INFO"}, f"Updated planet radius to {radius:g}")
+        return {"FINISHED"}
+
+
+class SWB_OT_CommitSphereSculpt(bpy.types.Operator):
+    bl_idname = "swb.commit_sphere_sculpt"
+    bl_label = "Commit Sphere Sculpt"
+    bl_description = "Copy radial edits from the sphere preview into the six flat source regions"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        return (
+            context.mode == "OBJECT"
+            and context.active_object is not None
+            and context.active_object.get("swb_is_sphere_preview", False)
+        )
+
+    def execute(self, context):
+        collection = get_planet_collection(context.active_object)
+        if collection is None:
+            self.report({"ERROR"}, "Could not find the planet collection")
+            return {"CANCELLED"}
+        try:
+            updated, angle, note = apply_sphere_preview_to_sources(collection, context)
+            sync_planet_seams(collection)
+            collection["swb_last_auto_commit_status"] = note
+            collection["swb_sphere_commit_count"] = int(
+                collection.get("swb_sphere_commit_count", 0)
+            ) + 1
+            context.view_layer.update()
+        except Exception as exc:
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+        self.report({"INFO"}, note)
         return {"FINISHED"}
 
 
@@ -1185,7 +1266,6 @@ class SWB_PT_CubeNetPanel(bpy.types.Panel):
         box.label(text="Planet", icon="SPHERE")
         box.prop(scene, "swbcn_planet_radius", text="Radius")
         box.prop(scene, "swbcn_cube_resolution", text="Segments / Face")
-        box.prop(scene, "swbcn_seam_blend_rows", text="Seam Blend Rows")
         box.operator("swb.create_cube_net_planet", icon="MESH_CUBE")
 
         if obj and obj.type == "MESH" and is_planet_object(obj):
@@ -1204,8 +1284,11 @@ class SWB_PT_CubeNetPanel(bpy.types.Panel):
                 box.label(text=f"Active face: {obj.get('swb_face_id', 'Unknown')}")
             else:
                 box.label(text="Welded sphere preview")
-            box.label(text="Sphere preview radial edits transfer back to Flat Net.")
-            box.label(text="Seam sync shares edits and blends the first rows.")
+            box.label(text="Sphere sculpt auto-commits when leaving Sculpt Mode.", icon="CHECKMARK")
+            last_commit_status = collection.get("swb_last_auto_commit_status", "")
+            if last_commit_status:
+                box.label(text=str(last_commit_status)[:100], icon="INFO")
+            box.label(text="One shared vertex per seam; smooth inward-facing normals.")
 
         box = layout.box()
         box.label(text="Godot Collision Naming", icon="MOD_PHYSICS")
@@ -1224,6 +1307,7 @@ CLASSES = (
     SWB_OT_SyncPlanetSeams,
     SWB_OT_SetPlanetDisplay,
     SWB_OT_UpdatePlanetRadius,
+    SWB_OT_CommitSphereSculpt,
     SWB_OT_SetCollisionSuffix,
     SWB_PT_CubeNetPanel,
 )
@@ -1248,16 +1332,12 @@ def register():
         min=2,
         max=1024,
     )
-    bpy.types.Scene.swbcn_seam_blend_rows = IntProperty(
-        name="Seam Blend Rows",
-        description="Width in grid rows used to blend terrain slope across region seams",
-        default=4,
-        min=1,
-        max=32,
-    )
+
+    _start_sphere_sculpt_auto_commit()
 
 
 def unregister():
+    _stop_sphere_sculpt_auto_commit()
     for property_name in (
         "swbcn_seam_blend_rows",
         "swbcn_cube_resolution",
