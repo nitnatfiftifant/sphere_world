@@ -2,15 +2,21 @@
 
 [ext_resource type="Script" uid="uid://fbvqsvvk1e83" path="res://code/character_controller.gd" id="1_oul6g"]
 [ext_resource type="PackedScene" path="res://items/weapons/old_sword.tscn" id="2_sword"]
-[ext_resource type="Script" path="res://player/footsteps_controller.gd" id="3_foot"]
+[ext_resource type="Script" uid="uid://bmk83obwikksr" path="res://player/footsteps_controller.gd" id="3_foot"]
+[ext_resource type="AudioStream" uid="uid://brhvo6vx0sslf" path="res://assets/audio/footsteps/step1.wav" id="4_yw30f"]
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_oul6g"]
 radius = 0.15
 height = 0.8
 
+[sub_resource type="AudioStreamRandomizer" id="AudioStreamRandomizer_yhpql"]
+random_pitch = 1.3348398
+random_volume_offset_db = 5.0
+streams_count = 1
+stream_0/stream = ExtResource("4_yw30f")
+
 [node name="Player" type="CharacterBody3D" unique_id=1652843523 node_paths=PackedStringArray("cam")]
 script = ExtResource("1_oul6g")
-camera_offset = Vector3(0, 0.2, 0)
 cam = NodePath("Head")
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="." unique_id=1594220464]
@@ -28,5 +34,6 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -0.59226525)
 [node name="OldSword" parent="Head/Hand" unique_id=39834048 instance=ExtResource("2_sword")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.25, -0.25, 0)
 
-[node name="FootstepsController" type="Node3D" parent="."]
+[node name="FootstepsController" type="Node3D" parent="." unique_id=2064430657]
 script = ExtResource("3_foot")
+fallback_step_sound = SubResource("AudioStreamRandomizer_yhpql")

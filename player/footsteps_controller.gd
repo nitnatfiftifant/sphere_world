@@ -74,8 +74,8 @@ func _setup_particle_pool() -> void:
 		p.gravity = Vector3.ZERO
 		p.damping_min = 4.0
 		p.damping_max = 6.0
-		p.scale_amount_min = 0.7
-		p.scale_amount_max = 1.3
+		p.scale_amount_min = 0.3
+		p.scale_amount_max = 0.7
 		p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(p)
 		_pool.append(p)
