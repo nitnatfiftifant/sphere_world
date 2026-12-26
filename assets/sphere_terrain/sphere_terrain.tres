@@ -1,35 +1,7 @@
 [gd_resource type="ShaderMaterial" format=3 uid="uid://bof68s6xpru2u"]
 
 [ext_resource type="Shader" uid="uid://c1rdwj0xw2ufd" path="res://assets/sphere_terrain/sphere_terrain.gdshader" id="1_shader"]
-[ext_resource type="Texture2D" uid="uid://yfnmym1kem2i" path="res://assets/sphere_terrain/grass.bmp" id="2_grass"]
-[ext_resource type="Texture2D" uid="uid://do68smckklwyh" path="res://assets/sphere_terrain/grass_mud.bmp" id="3_rock_placeholder"]
-[ext_resource type="Texture2D" uid="uid://dcgi0atbkomy1" path="res://assets/sphere_terrain/mud.bmp" id="4_dirt"]
-[ext_resource type="Texture2D" uid="uid://7basefogtv0n" path="res://assets/sphere_terrain/road.bmp" id="5_sand_placeholder"]
-[ext_resource type="Texture2D" uid="uid://cae43vfcedlc7" path="res://assets/sphere_terrain/snow.bmp" id="6_snow"]
 
 [resource]
 render_priority = 0
 shader = ExtResource("1_shader")
-shader_parameter/grass_tex = ExtResource("2_grass")
-shader_parameter/rock_tex = ExtResource("3_rock_placeholder")
-shader_parameter/dirt_tex = ExtResource("4_dirt")
-shader_parameter/sand_tex = ExtResource("5_sand_placeholder")
-shader_parameter/snow_tex = ExtResource("6_snow")
-shader_parameter/world_texture_scale = 0.122000005795
-shader_parameter/triplanar_sharpness = 4.0
-shader_parameter/planet_center = Vector3(0, 0, 0)
-shader_parameter/planet_radius = 1000.0
-shader_parameter/enable_snow = true
-shader_parameter/snow_latitude_start = 0.72
-shader_parameter/snow_latitude_end = 0.9
-shader_parameter/snow_altitude_start = 45.0
-shader_parameter/snow_altitude_end = 90.0
-shader_parameter/snow_pole_strength = 0.9
-shader_parameter/snow_altitude_strength = 0.75
-shader_parameter/snow_slope_reduction = 0.65
-shader_parameter/grass_roughness = 0.92
-shader_parameter/rock_roughness = 0.78
-shader_parameter/dirt_roughness = 0.88
-shader_parameter/sand_roughness = 0.84
-shader_parameter/snow_roughness = 0.96
-shader_parameter/specular_amount = 0.16

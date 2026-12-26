@@ -118,11 +118,12 @@ tonemap_exposure = 1.25
 ssao_radius = 16.0
 ssao_intensity = 16.0
 ssil_radius = 16.0
+fog_enabled = true
 fog_light_color = Color(0.24166, 0.26997858, 0.30396912, 1)
+fog_density = 0.0015
+volumetric_fog_enabled = true
 volumetric_fog_density = 0.001
-volumetric_fog_length = 1024.0
 volumetric_fog_temporal_reprojection_amount = 0.99
-adjustment_enabled = true
 adjustment_brightness = 2.0
 adjustment_contrast = 1.25
 adjustment_saturation = 2.0
@@ -332,7 +333,6 @@ script = ExtResource("61_surf")
 planet = NodePath("..")
 
 [node name="PaniniPostProcess" type="CanvasLayer" parent="." unique_id=2082250466]
-visible = false
 follow_viewport_enabled = true
 
 [node name="PaniniScreen" type="ColorRect" parent="PaniniPostProcess" unique_id=2128559373]
@@ -373,7 +373,7 @@ grow_vertical = 2
 mouse_filter = 2
 
 [node name="Player" parent="." unique_id=1652843523 node_paths=PackedStringArray("planet") instance=ExtResource("1_7lnir")]
-transform = Transform3D(-0.9659258, 0, -0.25881913, 0, 1, 0, 0.25881913, 0, -0.9659258, 0.14278793, -382.04224, 2.1481428)
+transform = Transform3D(-0.9659258, 0, -0.25881913, 0, 1, 0, 0.25881913, 0, -0.9659258, 40.298565, -365.71695, 2.1481428)
 sprint_speed = 100.0
 planet = NodePath("..")
 align_speed = 30.0
@@ -993,7 +993,7 @@ shape = SubResource("ConcavePolygonShape3D_5s0bv")
 [node name="Collectible" parent="." unique_id=1485351728 instance=ExtResource("106_fj27p")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 9.536743e-07, -496.6767, -10.204874)
 
-[node name="Untitled" parent="." unique_id=1978196028 instance=ExtResource("105_yy0t1")]
+[node name="Untitled" parent="." unique_id=886225499 instance=ExtResource("105_yy0t1")]
 
 [editable path="Player"]
 [editable path="Builds/Village/House/GravityPintHelper/House"]

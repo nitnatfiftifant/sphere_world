@@ -1,1183 +1,1890 @@
 bl_info = {
     "name": "SphereWorld",
     "author": "SphereWorld",
-    "version": (0, 3, 0),
+    "version": (1, 1, 3),
     "blender": (4, 5, 0),
     "location": "View3D > Sidebar > SphereWorld",
-    "description": "Reversible spherical cube-net editor with packed RGBA terrain masks",
-    "category": "Add Mesh",
+    "description": "Planet geometry, biome matrix palette, surface attributes, analysis and export preparation",
+    "category": "3D View",
 }
+
+"""SphereWorld 1.1.2
+
+The Blender mesh is the source of truth. This addon does not unfold geometry,
+rebuild topology, or restrict the world to a cube-sphere layout.
+
+Biome palette encoding (8 x 8 matrix, 16 samples per pair):
+- Palette image is 128 x 128 pixels. Each 16 x 16 tile is one ordered biome pair.
+- UV V selects the source biome row.
+- UV U selects the target biome tile and the blend position inside that tile.
+- Every tile contains a horizontal gradient from source colour to target colour.
+- Pure biome assignment uses source == target and blend == 0.
+- UVs are stored on CORNER so neighbouring faces can have different biomes.
+
+For viewport feedback, SW_BiomePreview is a CORNER colour attribute and is
+recomputed from the UV encoding. Prepare for Godot Export orders the runtime UV
+sets as SW_BiomePalette (TEXCOORD_0 / Godot UV) and SW_SurfaceRuntime
+(TEXCOORD_1 / Godot UV2). The shader decodes source biome, target biome,
+transition weight, and the per-face Surface ID from these channels.
+
+Restored utility features include packed RGBA surface masks with single-channel
+Vertex Paint workflow, surface IDs, tint colours, collision suffix helpers,
+area analysis, analysis reports, and export preparation.
+
+1.1.2 fixed legacy biome UV migration in Edit Mode and stale corner layers.
+1.1.3 adds the UV2 Surface ID export channel and enforces the runtime UV order
+required by the Godot terrain shader.
+"""
 
 import bpy
 import bmesh
+import json
 import math
+from datetime import datetime
 from mathutils import Vector
-from bpy.props import FloatProperty, IntProperty, BoolProperty, PointerProperty, StringProperty
+from bpy.props import (
+    BoolProperty,
+    CollectionProperty,
+    EnumProperty,
+    FloatProperty,
+    FloatVectorProperty,
+    IntProperty,
+    PointerProperty,
+    StringProperty,
+)
 
 
 # -----------------------------------------------------------------------------
 # CONSTANTS
 # -----------------------------------------------------------------------------
 
-ROOT_FLAG = "sw_is_planet_root"
-ROLE_KEY = "sw_role"
-FACE_KEY = "sw_face_index"
-ID_ATTRIBUTE = "sw_vertex_id"
-BASE_POSITION_ATTRIBUTE = "sw_base_position"
-BASE_FLAT_POSITION_ATTRIBUTE = "sw_base_flat_position"
-FRAME_X_ATTRIBUTE = "sw_frame_x"
-FRAME_Y_ATTRIBUTE = "sw_frame_y"
-FRAME_N_ATTRIBUTE = "sw_frame_n"
-FLAT_CHART_ATTRIBUTE = "sw_flat_chart_face"
+WORLD_ROOT_FLAG = "swp_is_world_root"
+WORLD_MEMBER_FLAG = "swp_world_member"
+EXCLUDE_AREA_FLAG = "swp_exclude_from_area"
+COLLISION_SUFFIX = "-col"
 
-MASK_ATTRIBUTE = "sw_terrain_color"
-BASE_MASK_ATTRIBUTE = "sw_base_terrain_color"
-MASK_PROXY_ATTRIBUTE = "sw_mask_paint_proxy"
-SNOW_LEGACY_ATTRIBUTE = "sw_legacy_snow_mask"
-BASE_SNOW_LEGACY_ATTRIBUTE = "sw_base_legacy_snow_mask"
+BIOME_UV_NAME = "SW_BiomePalette"
+SURFACE_RUNTIME_UV_NAME = "SW_SurfaceRuntime"
+BIOME_PREVIEW_ATTRIBUTE = "SW_BiomePreview"
+SURFACE_ID_ATTRIBUTE = "SW_SurfaceID"
+SURFACE_ID_PREVIEW_ATTRIBUTE = "SW_SurfaceIDPreview"
+SURFACE_TINT_ATTRIBUTE = "SW_SurfaceTint"
+SURFACE_MASK_ATTRIBUTE = "sw_terrain_color"
+SURFACE_MASK_PROXY_ATTRIBUTE = "sw_mask_paint_proxy"
+PALETTE_IMAGE_TAG = "swp_generated_biome_matrix_for"
+PALETTE_ENCODING_VERSION = 2
+BIOME_LIMIT = 8
+DEFAULT_PALETTE_STEPS = 16
+PALETTE_IMAGE_SIZE = BIOME_LIMIT * DEFAULT_PALETTE_STEPS
+
 MASK_CHANNELS = {"grass": 0, "rock": 1, "dirt": 2, "sand": 3}
 MASK_NAMES = tuple(MASK_CHANNELS.keys())
-LEGACY_MASK_NAMES = ("grass", "rock", "dirt", "sand", "snow")
-DEFAULT_MASK_COLOR = (1.0, 0.0, 0.0, 0.0)  # Grass is the initial surface.
-SCULPT_MODES = {"SCULPT", "PAINT_VERTEX", "VERTEX_PAINT"}
+DEFAULT_MASK_COLOR = (1.0, 0.0, 0.0, 0.0)
 
-# name, fixed axis, fixed sign, U axis, V axis, net origin, net U, net V
-FACE_DEFS = (
-    ("+Z", 2,  1, 0, 1, ( 0.0,  0.0), ( 1.0, 0.0), (0.0,  1.0)),
-    ("+X", 0,  1, 1, 2, ( 2.0,  0.0), ( 0.0, 1.0), (-1.0, 0.0)),
-    ("-X", 0, -1, 1, 2, (-2.0,  0.0), ( 0.0, 1.0), ( 1.0, 0.0)),
-    ("+Y", 1,  1, 0, 2, ( 0.0,  2.0), ( 1.0, 0.0), ( 0.0,-1.0)),
-    ("-Y", 1, -1, 0, 2, ( 0.0, -2.0), ( 1.0, 0.0), ( 0.0, 1.0)),
-    ("-Z", 2, -1, 0, 1, ( 4.0,  0.0), (-1.0, 0.0), ( 0.0, 1.0)),
+SURFACE_ID_PREVIEW_COLORS = (
+    (0.25, 0.48, 0.20, 1.0),
+    (0.55, 0.64, 0.32, 1.0),
+    (0.48, 0.30, 0.16, 1.0),
+    (0.32, 0.34, 0.37, 1.0),
+    (0.42, 0.46, 0.50, 1.0),
+    (0.63, 0.57, 0.43, 1.0),
+    (0.82, 0.87, 0.91, 1.0),
+    (0.55, 0.30, 0.68, 1.0),
 )
 
-_tracked_sculpt_object_name = None
+SURFACE_SLOT_ITEMS = (
+    ("0", "Base", "Primary biome surface"),
+    ("1", "Secondary", "Secondary natural surface"),
+    ("2", "Natural Road", "Natural path, trail or track"),
+    ("3", "Artificial Road", "Constructed road or paved surface"),
+    ("4", "Rock", "Exposed solid rock"),
+    ("5", "Gravel", "Loose gravel and scree"),
+    ("6", "Snow / Ice", "Snow or ice surface"),
+    ("7", "Special", "Special-purpose surface"),
+)
+
+DEFAULT_BIOMES = (
+    ("Grassland", (0.25, 0.48, 0.20, 1.0)),
+    ("Desert", (0.66, 0.52, 0.25, 1.0)),
+    ("Rockland", (0.34, 0.39, 0.43, 1.0)),
+    ("Forest", (0.13, 0.29, 0.16, 1.0)),
+)
+
+DEFAULT_EXTRA_BIOME_COLORS = (
+    (0.52, 0.58, 0.31, 1.0),
+    (0.46, 0.31, 0.22, 1.0),
+    (0.54, 0.62, 0.67, 1.0),
+    (0.72, 0.72, 0.68, 1.0),
+)
+
 _paint_session = None
 
 
-def get_settings(context):
-    return context.scene.swpb_settings
-
-
-def _position_epsilon(radius):
-    return max(1.0e-5, abs(radius) * 1.0e-7)
-
-
 # -----------------------------------------------------------------------------
-# REVERSIBLE FLAT-NET / SPHERE MAPPING
+# GENERAL HELPERS
 # -----------------------------------------------------------------------------
 
-def _make_chart_frame(base_position, face_index, radius):
-    if radius <= 0.0:
-        raise ValueError("Planet radius must be positive")
-    if face_index < 0 or face_index >= len(FACE_DEFS):
-        raise ValueError(f"Invalid chart face index: {face_index}")
 
-    base_position = Vector(base_position)
-    radial_length = base_position.length
-    if radial_length <= 1.0e-8:
-        raise ValueError("Reference vertex is too close to the planet centre")
+def _is_world_root(obj):
+    return obj is not None and bool(obj.get(WORLD_ROOT_FLAG, False))
 
-    name, fixed_axis, sign, u_axis, v_axis, _origin, u_basis, v_basis = FACE_DEFS[face_index]
-    normal = base_position / radial_length
-    denominator = normal[fixed_axis] * float(sign)
-    if denominator <= 1.0e-8:
-        raise ValueError(f"Reference vertex does not belong to the {name} chart")
 
-    u = normal[u_axis] / denominator
-    v = normal[v_axis] / denominator
-    cube_length = math.sqrt(1.0 + u * u + v * v)
-
-    axis_u = Vector((0.0, 0.0, 0.0))
-    axis_v = Vector((0.0, 0.0, 0.0))
-    axis_u[u_axis] = 1.0
-    axis_v[v_axis] = 1.0
-    derivative_u = (axis_u - normal * normal[u_axis]) / cube_length
-    derivative_v = (axis_v - normal * normal[v_axis]) / cube_length
-
-    scale = radial_length / float(radius)
-    frame_x = (derivative_u * u_basis[0] + derivative_v * v_basis[0]) * scale
-    frame_y = (derivative_u * u_basis[1] + derivative_v * v_basis[1]) * scale
-    frame_n = normal
-
-    gram_xx = frame_x.dot(frame_x)
-    gram_xy = frame_x.dot(frame_y)
-    gram_yy = frame_y.dot(frame_y)
-    determinant = gram_xx * gram_yy - gram_xy * gram_xy
-    if determinant <= 1.0e-12:
-        raise ValueError(f"Degenerate flat chart frame at a vertex of {name}")
-    return frame_x, frame_y, frame_n
-
-
-def flat_to_sphere(flat_co, base_flat_co, base_position, frame_x, frame_y, frame_n):
-    delta = Vector(flat_co) - Vector(base_flat_co)
-    return (Vector(base_position) + Vector(frame_x) * delta.x
-            + Vector(frame_y) * delta.y + Vector(frame_n) * delta.z)
-
-
-def sphere_to_flat(sphere_co, base_flat_co, base_position, frame_x, frame_y, frame_n):
-    delta = Vector(sphere_co) - Vector(base_position)
-    frame_x = Vector(frame_x)
-    frame_y = Vector(frame_y)
-    frame_n = Vector(frame_n).normalized()
-    delta_n = delta.dot(frame_n)
-    tangent_delta = delta - frame_n * delta_n
-
-    gram_xx = frame_x.dot(frame_x)
-    gram_xy = frame_x.dot(frame_y)
-    gram_yy = frame_y.dot(frame_y)
-    rhs_x = frame_x.dot(tangent_delta)
-    rhs_y = frame_y.dot(tangent_delta)
-    determinant = gram_xx * gram_yy - gram_xy * gram_xy
-    if determinant <= 1.0e-12:
-        raise ValueError("Stored flat chart frame is degenerate")
-
-    delta_x = (rhs_x * gram_yy - rhs_y * gram_xy) / determinant
-    delta_y = (rhs_y * gram_xx - rhs_x * gram_xy) / determinant
-    return Vector(base_flat_co) + Vector((delta_x, delta_y, delta_n))
-
-
-def _legacy_sphere_to_flat(sphere_co, face_index, radius):
-    radial_distance = sphere_co.length
-    if radial_distance <= 1.0e-6:
-        raise ValueError("A sphere vertex is too close to the planet centre")
-    name, fixed_axis, sign, u_axis, v_axis, origin, u_basis, v_basis = FACE_DEFS[face_index]
-    direction = sphere_co / radial_distance
-    denominator = direction[fixed_axis] * float(sign)
-    if denominator <= 1.0e-5:
-        raise ValueError(f"Cannot migrate the saved baseline for the {name} chart")
-    u = direction[u_axis] / denominator
-    v = direction[v_axis] / denominator
-    net = Vector(origin) + Vector(u_basis) * u + Vector(v_basis) * v
-    return Vector((net.x * radius, net.y * radius, radial_distance - radius))
-
-
-# -----------------------------------------------------------------------------
-# MESH ATTRIBUTE HELPERS AND LEGACY MASK MIGRATION
-# -----------------------------------------------------------------------------
-
-def _new_point_attribute(mesh, name, data_type):
-    existing = mesh.attributes.get(name)
-    if existing is not None:
-        mesh.attributes.remove(existing)
-    return mesh.attributes.new(name=name, type=data_type, domain="POINT")
-
-
-def _new_color_attribute(mesh, name):
-    existing = mesh.color_attributes.get(name)
-    if existing is not None:
-        mesh.color_attributes.remove(existing)
-    return mesh.color_attributes.new(name=name, type="FLOAT_COLOR", domain="POINT")
-
-
-def _set_active_color(mesh, attr):
-    if attr is None:
-        return
-    try:
-        mesh.color_attributes.active_color_index = list(mesh.color_attributes).index(attr)
-    except Exception:
-        try:
-            mesh.color_attributes.active_color = attr
-        except Exception:
-            pass
-
-
-def _color_distance(a, b):
-    return max(abs(float(a[i]) - float(b[i])) for i in range(4))
-
-
-def _average_vectors(values):
-    if not values:
-        return Vector((0.0, 0.0, 0.0))
-    total = Vector((0.0, 0.0, 0.0))
-    for value in values:
-        total += value
-    return total / float(len(values))
-
-
-def _average_colors(values):
-    if not values:
-        return DEFAULT_MASK_COLOR
-    totals = [0.0, 0.0, 0.0, 0.0]
-    for color in values:
-        for channel in range(4):
-            totals[channel] += float(color[channel])
-    count = float(len(values))
-    return tuple(value / count for value in totals)
-
-
-def _get_mask_attribute(mesh):
-    return mesh.color_attributes.get(MASK_ATTRIBUTE)
-
-
-def _get_base_mask_attribute(mesh):
-    return mesh.color_attributes.get(BASE_MASK_ATTRIBUTE)
-
-
-def _get_snow_legacy_attribute(mesh):
-    return mesh.attributes.get(SNOW_LEGACY_ATTRIBUTE)
-
-
-def _get_base_snow_legacy_attribute(mesh):
-    return mesh.attributes.get(BASE_SNOW_LEGACY_ATTRIBUTE)
-
-
-def _ensure_mask_attributes(mesh):
-    """Ensure one packed RGBA color plus an optional legacy snow scalar.
-
-    Old v0.2.2 files used five independent FLOAT_COLOR attributes and stored each
-    painted mask in that attribute's red channel. Four masks are packed into
-    RGBA. The old snow mask is preserved as a non-color scalar attribute because
-    snow is now generated by the Godot shader and is not one of the four paint
-    channels.
-    """
-    current = _get_mask_attribute(mesh)
-    baseline = _get_base_mask_attribute(mesh)
-    snow = _get_snow_legacy_attribute(mesh)
-    base_snow = _get_base_snow_legacy_attribute(mesh)
-
-    legacy_current = {name: mesh.color_attributes.get(f"sw_mask_{name}")
-                      for name in LEGACY_MASK_NAMES}
-    legacy_base = {name: mesh.color_attributes.get(f"sw_base_mask_{name}")
-                   for name in LEGACY_MASK_NAMES}
-
-    if current is None:
-        current = _new_color_attribute(mesh, MASK_ATTRIBUTE)
-        baseline = _new_color_attribute(mesh, BASE_MASK_ATTRIBUTE)
-        has_legacy = any(legacy_current.values())
-        for index in range(len(mesh.vertices)):
-            packed = list((0.0, 0.0, 0.0, 0.0) if has_legacy else DEFAULT_MASK_COLOR)
-            packed_base = list(packed)
-            for name, channel in MASK_CHANNELS.items():
-                old = legacy_current.get(name)
-                old_base = legacy_base.get(name)
-                if old is not None and index < len(old.data):
-                    packed[channel] = float(old.data[index].color[0])
-                if old_base is not None and index < len(old_base.data):
-                    packed_base[channel] = float(old_base.data[index].color[0])
-                else:
-                    packed_base[channel] = packed[channel]
-            current.data[index].color = tuple(packed)
-            baseline.data[index].color = tuple(packed_base)
-
-        old_snow = legacy_current.get("snow")
-        old_snow_base = legacy_base.get("snow")
-        if old_snow is not None:
-            snow = mesh.attributes.get(SNOW_LEGACY_ATTRIBUTE)
-            if snow is None:
-                snow = mesh.attributes.new(name=SNOW_LEGACY_ATTRIBUTE, type="FLOAT", domain="POINT")
-            if base_snow is None:
-                base_snow = mesh.attributes.new(name=BASE_SNOW_LEGACY_ATTRIBUTE, type="FLOAT", domain="POINT")
-            for index in range(len(mesh.vertices)):
-                value = float(old_snow.data[index].color[0]) if index < len(old_snow.data) else 0.0
-                base_value = (float(old_snow_base.data[index].color[0])
-                              if old_snow_base is not None and index < len(old_snow_base.data)
-                              else value)
-                snow.data[index].value = value
-                base_snow.data[index].value = base_value
-
-        # Remove the old five color layers after their data has been migrated.
-        for attr in list(mesh.color_attributes):
-            if attr.name.startswith("sw_mask_") or attr.name.startswith("sw_base_mask_"):
-                if attr.name not in {MASK_ATTRIBUTE, BASE_MASK_ATTRIBUTE}:
-                    mesh.color_attributes.remove(attr)
-
-    elif baseline is None:
-        baseline = _new_color_attribute(mesh, BASE_MASK_ATTRIBUTE)
-        for index in range(len(mesh.vertices)):
-            baseline.data[index].color = tuple(current.data[index].color)
-
-    if snow is None:
-        snow = mesh.attributes.new(name=SNOW_LEGACY_ATTRIBUTE, type="FLOAT", domain="POINT")
-        for item in snow.data:
-            item.value = 0.0
-    if base_snow is None:
-        base_snow = mesh.attributes.new(name=BASE_SNOW_LEGACY_ATTRIBUTE, type="FLOAT", domain="POINT")
-        for index in range(len(mesh.vertices)):
-            base_snow.data[index].value = snow.data[index].value
-
-    if (len(current.data) != len(mesh.vertices) or len(baseline.data) != len(mesh.vertices)
-            or len(snow.data) != len(mesh.vertices) or len(base_snow.data) != len(mesh.vertices)):
-        raise RuntimeError(f"Packed material mask point count mismatch on {mesh.name}")
-    _set_active_color(mesh, current)
-    return current, baseline, snow, base_snow
-
-
-def _write_mesh_attributes(mesh, vertex_ids, base_positions, mask_values=None,
-                           chart_faces=None, snow_values=None):
-    id_attr = _new_point_attribute(mesh, ID_ATTRIBUTE, "INT")
-    base_attr = _new_point_attribute(mesh, BASE_POSITION_ATTRIBUTE, "FLOAT_VECTOR")
-    for index, vertex_id in enumerate(vertex_ids):
-        id_attr.data[index].value = int(vertex_id)
-        base_attr.data[index].vector = base_positions[index]
-
-    if chart_faces is not None:
-        chart_attr = _new_point_attribute(mesh, FLAT_CHART_ATTRIBUTE, "INT")
-        for index, chart_face in enumerate(chart_faces):
-            chart_attr.data[index].value = int(chart_face)
-
-    count = len(vertex_ids)
-    if mask_values is None:
-        mask_values = [DEFAULT_MASK_COLOR] * count
-    if snow_values is None:
-        snow_values = [0.0] * count
-
-    mask_attr = _new_color_attribute(mesh, MASK_ATTRIBUTE)
-    base_mask_attr = _new_color_attribute(mesh, BASE_MASK_ATTRIBUTE)
-    snow_attr = _new_point_attribute(mesh, SNOW_LEGACY_ATTRIBUTE, "FLOAT")
-    base_snow_attr = _new_point_attribute(mesh, BASE_SNOW_LEGACY_ATTRIBUTE, "FLOAT")
-    for index in range(count):
-        color = tuple(float(v) for v in mask_values[index])
-        mask_attr.data[index].color = color
-        base_mask_attr.data[index].color = color
-        snow_value = float(snow_values[index])
-        snow_attr.data[index].value = snow_value
-        base_snow_attr.data[index].value = snow_value
-    _set_active_color(mesh, mask_attr)
-
-
-def _get_id_attribute(mesh):
-    return mesh.attributes.get(ID_ATTRIBUTE)
-
-
-def _get_base_position_attribute(mesh):
-    return mesh.attributes.get(BASE_POSITION_ATTRIBUTE)
-
-
-def _get_base_flat_position_attribute(mesh):
-    return mesh.attributes.get(BASE_FLAT_POSITION_ATTRIBUTE)
-
-
-def _ensure_vector_attribute(mesh, name):
-    attr = mesh.attributes.get(name)
-    if attr is None:
-        attr = mesh.attributes.new(name=name, type="FLOAT_VECTOR", domain="POINT")
-    if len(attr.data) != len(mesh.vertices):
-        raise RuntimeError(f"Attribute {name} has an invalid point count on {mesh.name}")
-    return attr
-
-
-def _ensure_region_mapping_attributes(root, region):
-    mesh = region.data
-    radius = float(root.get("sw_radius", 1000.0))
-    id_attr = _get_id_attribute(mesh)
-    base_attr = _get_base_position_attribute(mesh)
-    chart_attr = mesh.attributes.get(FLAT_CHART_ATTRIBUTE)
-    if id_attr is None or base_attr is None or chart_attr is None:
-        raise RuntimeError(f"Missing vertex identity/base/chart data on {region.name}")
-    if (len(id_attr.data) != len(mesh.vertices) or len(base_attr.data) != len(mesh.vertices)
-            or len(chart_attr.data) != len(mesh.vertices)):
-        raise RuntimeError(f"Vertex data count mismatch on {region.name}")
-
-    base_flat_attr = _ensure_vector_attribute(mesh, BASE_FLAT_POSITION_ATTRIBUTE)
-    frame_x_attr = _ensure_vector_attribute(mesh, FRAME_X_ATTRIBUTE)
-    frame_y_attr = _ensure_vector_attribute(mesh, FRAME_Y_ATTRIBUTE)
-    frame_n_attr = _ensure_vector_attribute(mesh, FRAME_N_ATTRIBUTE)
-
-    if not mesh.get("sw_mapping_frame_v1", False):
-        for index in range(len(mesh.vertices)):
-            face_index = int(chart_attr.data[index].value)
-            baseline = Vector(base_attr.data[index].vector)
-            base_flat = _legacy_sphere_to_flat(baseline, face_index, radius)
-            frame_x, frame_y, frame_n = _make_chart_frame(baseline, face_index, radius)
-            base_flat_attr.data[index].vector = base_flat
-            frame_x_attr.data[index].vector = frame_x
-            frame_y_attr.data[index].vector = frame_y
-            frame_n_attr.data[index].vector = frame_n
-        mesh["sw_mapping_frame_v1"] = True
-        mesh.update()
-
-    return base_flat_attr, frame_x_attr, frame_y_attr, frame_n_attr
-
-
-# -----------------------------------------------------------------------------
-# NORMALS, OBJECT DISCOVERY, AND SELECTION
-# -----------------------------------------------------------------------------
-
-def _orient_mesh(mesh, inward_normals, spherical):
-    bm = bmesh.new()
-    try:
-        bm.from_mesh(mesh)
-        if not bm.faces:
-            return
-        bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
-        if spherical:
-            score = 0.0
-            for face in bm.faces:
-                center = face.calc_center_median()
-                if center.length_squared > 1.0e-16:
-                    score += face.normal.dot(center.normalized())
-            reverse = (score > 0.0) if inward_normals else (score < 0.0)
-        else:
-            score = sum(face.normal.z for face in bm.faces)
-            reverse = (score > 0.0) if inward_normals else (score < 0.0)
-        if reverse:
-            bmesh.ops.reverse_faces(bm, faces=list(bm.faces))
-        bm.to_mesh(mesh)
-    finally:
-        bm.free()
-    mesh.update()
-    for polygon in mesh.polygons:
-        polygon.use_smooth = True
-
-
-def find_planet_root_from_object(obj):
+def find_world_root_from_object(obj):
     current = obj
-    while current is not None:
-        if current.get(ROOT_FLAG, False):
+    visited = set()
+    while current is not None and current.name not in visited:
+        visited.add(current.name)
+        if _is_world_root(current):
             return current
         current = current.parent
     return None
 
 
-def find_planet_root(context):
+def find_world_root(context):
     active = context.active_object
-    root = find_planet_root_from_object(active) if active else None
+    root = find_world_root_from_object(active) if active else None
     if root is not None:
         return root
-    for selected in context.selected_objects:
-        root = find_planet_root_from_object(selected)
+    for selected in getattr(context, "selected_objects", []):
+        root = find_world_root_from_object(selected)
         if root is not None:
             return root
-    return None
+    roots = [obj for obj in context.scene.objects if _is_world_root(obj)]
+    return roots[0] if len(roots) == 1 else None
 
 
-def get_flat_regions(root):
-    return [child for child in root.children
-            if child.type == "MESH" and child.get(ROLE_KEY) == "flat_region"]
+def iter_descendants(root):
+    stack = list(root.children)
+    while stack:
+        obj = stack.pop()
+        yield obj
+        stack.extend(obj.children)
 
 
-def get_sphere_preview(root):
-    for child in root.children:
-        if child.type == "MESH" and child.get(ROLE_KEY) == "sphere_preview":
-            return child
-    return None
+def get_world_mesh_objects(root):
+    return [obj for obj in iter_descendants(root) if obj.type == "MESH"]
 
 
-def _select_object(context, obj):
-    if obj is None:
+def get_world_settings(root):
+    return getattr(root, "swp_world_settings", None) if root is not None else None
+
+
+def _safe_float(value, default=0.0):
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _format_number(value, decimals=2):
+    return f"{value:,.{decimals}f}".replace(",", " ")
+
+
+def _format_area(area_m2):
+    if area_m2 >= 1_000_000.0:
+        return f"{_format_number(area_m2 / 1_000_000.0, 3)} km²"
+    if area_m2 >= 10_000.0:
+        return f"{_format_number(area_m2, 0)} m²"
+    return f"{_format_number(area_m2, 2)} m²"
+
+
+def _root_center_world(root):
+    return root.matrix_world.translation.copy()
+
+
+def _get_selected_meshes(context):
+    return [obj for obj in context.selected_objects if obj.type == "MESH"]
+
+
+def _preserve_world_parent(obj, parent):
+    world_matrix = obj.matrix_world.copy()
+    obj.parent = parent
+    obj.matrix_world = world_matrix
+    obj[WORLD_MEMBER_FLAG] = True
+
+
+def _set_active_uv_layer(mesh, layer_name):
+    layer = mesh.uv_layers.get(layer_name)
+    if layer is None:
         return
-    for selected in list(context.selected_objects):
-        selected.select_set(False)
-    obj.hide_set(False)
-    obj.select_set(True)
-    context.view_layer.objects.active = obj
-
-
-def _set_hidden(obj, hidden):
-    obj.hide_set(bool(hidden))
-    obj.hide_render = bool(hidden)
-
-
-def _ensure_object_mode(context):
-    if context.object is not None and context.mode != "OBJECT":
+    try:
+        mesh.uv_layers.active = layer
+    except Exception:
         try:
-            bpy.ops.object.mode_set(mode="OBJECT")
-        except RuntimeError:
-            return False
+            mesh.uv_layers.active_index = list(mesh.uv_layers).index(layer)
+        except Exception:
+            pass
+
+
+def _set_active_color_attribute(mesh, name):
+    attr = mesh.color_attributes.get(name)
+    if attr is None:
+        return
+    try:
+        mesh.color_attributes.active_color = attr
+    except Exception:
+        try:
+            mesh.color_attributes.active_color_index = list(mesh.color_attributes).index(attr)
+        except Exception:
+            pass
+
+
+def _reorder_uv_layers_for_godot(mesh, first_names):
+    """Place SphereWorld runtime UVs in TEXCOORD_0 / TEXCOORD_1 order.
+
+    Blender's glTF exporter writes UV layers as ordered TEXCOORD sets. Godot
+    exposes the first two as UV and UV2. Recreating the layers in this order
+    preserves the actual UV values and names while making the shader contract
+    explicit. Any extra artist UV maps are retained after the two runtime maps.
+    """
+    snapshots = []
+    active_name = mesh.uv_layers.active.name if mesh.uv_layers.active else None
+    active_render_name = None
+
+    for layer in mesh.uv_layers:
+        values = [tuple(float(c) for c in item.uv) for item in layer.data]
+        if getattr(layer, "active_render", False):
+            active_render_name = layer.name
+        snapshots.append((layer.name, values))
+
+    by_name = {name: values for name, values in snapshots}
+    ordered_names = []
+    for name in first_names:
+        if name in by_name and name not in ordered_names:
+            ordered_names.append(name)
+    for name, _values in snapshots:
+        if name not in ordered_names:
+            ordered_names.append(name)
+
+    current_names = [layer.name for layer in mesh.uv_layers]
+    if current_names != ordered_names:
+        for layer in list(mesh.uv_layers):
+            mesh.uv_layers.remove(layer)
+        recreated = {}
+        for name in ordered_names:
+            layer = mesh.uv_layers.new(name=name)
+            values = by_name[name]
+            if len(values) != len(layer.data):
+                raise RuntimeError(
+                    f"UV layer {name} has {len(values)} stored values, "
+                    f"but the mesh now has {len(layer.data)} corners."
+                )
+            for index, value in enumerate(values):
+                layer.data[index].uv = value
+            recreated[name] = layer
+        if active_render_name in recreated:
+            try:
+                recreated[active_render_name].active_render = True
+            except Exception:
+                pass
+        if active_name in recreated:
+            try:
+                mesh.uv_layers.active = recreated[active_name]
+            except Exception:
+                pass
+
+    biome_layer = mesh.uv_layers.get(BIOME_UV_NAME)
+    if biome_layer is not None:
+        try:
+            mesh.uv_layers.active = biome_layer
+        except Exception:
+            pass
+
+
+def _prepare_runtime_surface_uv(mesh):
+    """Encode each face's Surface ID in UV2.x for Godot's spatial shader."""
+    surface_id = _ensure_mesh_int_attribute(mesh, SURFACE_ID_ATTRIBUTE, "FACE", 0)
+    if len(surface_id.data) != len(mesh.polygons):
+        raise RuntimeError(
+            f"Surface ID count mismatch on {mesh.name}: "
+            f"{len(surface_id.data)} IDs for {len(mesh.polygons)} faces."
+        )
+
+    biome_uv = mesh.uv_layers.get(BIOME_UV_NAME)
+    if biome_uv is None or len(biome_uv.data) != len(mesh.loops):
+        raise RuntimeError(
+            f"Biome UV layer {BIOME_UV_NAME} is missing or invalid on {mesh.name}. "
+            "Refresh the biome preview before preparing export."
+        )
+
+    runtime_uv = mesh.uv_layers.get(SURFACE_RUNTIME_UV_NAME)
+    if runtime_uv is not None and len(runtime_uv.data) != len(mesh.loops):
+        mesh.uv_layers.remove(runtime_uv)
+        runtime_uv = None
+    if runtime_uv is None:
+        runtime_uv = mesh.uv_layers.new(name=SURFACE_RUNTIME_UV_NAME)
+
+    for polygon in mesh.polygons:
+        sid = max(0, min(7, int(surface_id.data[polygon.index].value)))
+        encoded = ((sid + 0.5) / 8.0, 0.5)
+        for loop_index in polygon.loop_indices:
+            runtime_uv.data[loop_index].uv = encoded
+
+    # UV in Godot = BiomePalette; UV2 = SurfaceRuntime.
+    _reorder_uv_layers_for_godot(mesh, (BIOME_UV_NAME, SURFACE_RUNTIME_UV_NAME))
+    mesh["swp_surface_runtime_uv_version"] = 1
+    mesh.update()
+
+
+def _enable_vertex_color_view(context):
+    screen = getattr(context, "screen", None)
+    if screen is None:
+        return
+    for area in screen.areas:
+        if area.type != "VIEW_3D":
+            continue
+        try:
+            shading = area.spaces.active.shading
+            shading.type = "SOLID"
+            shading.color_type = "VERTEX"
+        except Exception:
+            pass
+
+
+def _select_only(context, objects, active=None):
+    for obj in list(context.selected_objects):
+        obj.select_set(False)
+    for obj in objects:
+        if obj.name in bpy.data.objects:
+            obj.hide_set(False)
+            obj.select_set(True)
+    if active is not None and active.name in bpy.data.objects:
+        context.view_layer.objects.active = active
+
+
+# -----------------------------------------------------------------------------
+# GEOMETRY CREATION
+# -----------------------------------------------------------------------------
+
+
+def _build_icosphere_geometry(radius, subdivisions, inward_normals=True):
+    radius = float(radius)
+    subdivisions = int(subdivisions)
+    if radius <= 0.0:
+        raise ValueError("Planet radius must be greater than zero")
+    if not 1 <= subdivisions <= 8:
+        raise ValueError("Icosphere subdivisions must be between 1 and 8")
+
+    phi = (1.0 + math.sqrt(5.0)) * 0.5
+    raw_vertices = [
+        (-1, phi, 0), (1, phi, 0), (-1, -phi, 0), (1, -phi, 0),
+        (0, -1, phi), (0, 1, phi), (0, -1, -phi), (0, 1, -phi),
+        (phi, 0, -1), (phi, 0, 1), (-phi, 0, -1), (-phi, 0, 1),
+    ]
+    vertices = [Vector(v).normalized() * radius for v in raw_vertices]
+    faces = [
+        (0, 11, 5), (0, 5, 1), (0, 1, 7), (0, 7, 10), (0, 10, 11),
+        (1, 5, 9), (5, 11, 4), (11, 10, 2), (10, 7, 6), (7, 1, 8),
+        (3, 9, 4), (3, 4, 2), (3, 2, 6), (3, 6, 8), (3, 8, 9),
+        (4, 9, 5), (2, 4, 11), (6, 2, 10), (8, 6, 7), (9, 8, 1),
+    ]
+
+    for _level in range(subdivisions):
+        midpoint_cache = {}
+
+        def midpoint_index(a, b):
+            edge = (a, b) if a < b else (b, a)
+            cached = midpoint_cache.get(edge)
+            if cached is not None:
+                return cached
+            point = (vertices[a] + vertices[b]) * 0.5
+            point.normalize()
+            point *= radius
+            index = len(vertices)
+            vertices.append(point)
+            midpoint_cache[edge] = index
+            return index
+
+        refined = []
+        for a, b, c in faces:
+            ab = midpoint_index(a, b)
+            bc = midpoint_index(b, c)
+            ca = midpoint_index(c, a)
+            refined.extend(((a, ab, ca), (b, bc, ab), (c, ca, bc), (ab, bc, ca)))
+        faces = refined
+
+    result_faces = []
+    for a, b, c in faces:
+        normal = (vertices[b] - vertices[a]).cross(vertices[c] - vertices[a])
+        center = (vertices[a] + vertices[b] + vertices[c]) / 3.0
+        points_outward = normal.dot(center) > 0.0
+        if inward_normals:
+            result_faces.append((a, c, b) if points_outward else (a, b, c))
+        else:
+            result_faces.append((a, b, c) if points_outward else (a, c, b))
+    return [tuple(v) for v in vertices], result_faces
+
+
+# -----------------------------------------------------------------------------
+# BIOME PALETTE ENCODING AND PREVIEW
+# -----------------------------------------------------------------------------
+
+
+def _clamp(value, low=0.0, high=1.0):
+    return max(low, min(high, float(value)))
+
+
+def _biome_color(settings, index):
+    if not settings.biomes:
+        return (1.0, 0.0, 1.0, 1.0)
+    index = max(0, min(int(index), len(settings.biomes) - 1))
+    return tuple(float(v) for v in settings.biomes[index].color)
+
+
+def _palette_steps(settings):
+    return max(2, min(64, int(settings.palette_steps)))
+
+
+def _encode_biome_uv(source_index, target_index, blend, steps):
+    source_index = max(0, min(BIOME_LIMIT - 1, int(source_index)))
+    target_index = max(0, min(BIOME_LIMIT - 1, int(target_index)))
+    blend = _clamp(blend)
+    # Sample texel centres, not tile borders, to prevent linear filtering from
+    # bleeding into the neighbouring target tile.
+    in_tile = (0.5 + blend * (steps - 1)) / float(steps)
+    u = (target_index + in_tile) / float(BIOME_LIMIT)
+    v = (source_index + 0.5) / float(BIOME_LIMIT)
+    return (u, v)
+
+
+def _decode_biome_uv(uv, steps):
+    u = _clamp(uv[0], 0.0, 1.0 - 1.0e-8)
+    v = _clamp(uv[1], 0.0, 1.0 - 1.0e-8)
+    source_index = min(BIOME_LIMIT - 1, int(v * BIOME_LIMIT))
+    scaled_u = u * BIOME_LIMIT
+    target_index = min(BIOME_LIMIT - 1, int(scaled_u))
+    local = scaled_u - target_index
+    blend = _clamp((local * steps - 0.5) / float(max(1, steps - 1)))
+    return source_index, target_index, blend
+
+
+def _mix_colors(a, b, factor):
+    t = _clamp(factor)
+    return tuple(float(a[i]) * (1.0 - t) + float(b[i]) * t for i in range(4))
+
+
+def _biome_preview_color(settings, uv):
+    source, target, blend = _decode_biome_uv(uv, _palette_steps(settings))
+    if source >= len(settings.biomes):
+        return (1.0, 0.0, 1.0, 1.0)
+    if target >= len(settings.biomes):
+        target = source
+    return _mix_colors(_biome_color(settings, source), _biome_color(settings, target), blend)
+
+
+def _mesh_domain_size(mesh, domain):
+    """Return the expected attribute element count for a Blender mesh domain."""
+    sizes = {
+        "POINT": len(mesh.vertices),
+        "EDGE": len(mesh.edges),
+        "FACE": len(mesh.polygons),
+        "CORNER": len(mesh.loops),
+    }
+    if domain not in sizes:
+        raise ValueError(f"Unsupported mesh attribute domain: {domain}")
+    return sizes[domain]
+
+
+def _ensure_mesh_color_attribute(mesh, name, domain, default_color):
+    attr = mesh.color_attributes.get(name)
+    expected = _mesh_domain_size(mesh, domain)
+    if attr is not None and (
+        attr.domain != domain
+        or attr.data_type != "FLOAT_COLOR"
+        or len(attr.data) != expected
+    ):
+        # Blender can retain an attribute whose metadata is valid but whose
+        # custom-data array no longer matches the mesh after external topology
+        # edits or older addon operations. Recreate it rather than indexing stale data.
+        mesh.color_attributes.remove(attr)
+        attr = None
+    if attr is None:
+        attr = mesh.color_attributes.new(name=name, type="FLOAT_COLOR", domain=domain)
+        for item in attr.data:
+            item.color = default_color
+    return attr
+
+
+def _ensure_mesh_int_attribute(mesh, name, domain, default_value=0):
+    attr = mesh.attributes.get(name)
+    expected = _mesh_domain_size(mesh, domain)
+    if attr is not None and (
+        attr.domain != domain
+        or attr.data_type != "INT"
+        or len(attr.data) != expected
+    ):
+        mesh.attributes.remove(attr)
+        attr = None
+    if attr is None:
+        attr = mesh.attributes.new(name=name, type="INT", domain=domain)
+        for item in attr.data:
+            item.value = int(default_value)
+    return attr
+
+
+def _ensure_mesh_biome_layers(mesh, settings):
+    uv = mesh.uv_layers.get(BIOME_UV_NAME)
+    expected = len(mesh.loops)
+    if uv is not None and len(uv.data) != expected:
+        # A UV layer with a stale corner count cannot be mapped reliably to the
+        # new topology. Reinitialize it explicitly instead of failing later.
+        mesh.uv_layers.remove(uv)
+        uv = None
+        mesh["swp_biome_uv_recreated_after_topology_change"] = True
+    if uv is None:
+        uv = mesh.uv_layers.new(name=BIOME_UV_NAME)
+        default_uv = _encode_biome_uv(0, 0, 0.0, _palette_steps(settings))
+        for item in uv.data:
+            item.uv = default_uv
+    preview = _ensure_mesh_color_attribute(
+        mesh, BIOME_PREVIEW_ATTRIBUTE, "CORNER", _biome_color(settings, 0)
+    )
+    _set_active_uv_layer(mesh, BIOME_UV_NAME)
+    return uv, preview
+
+
+def _refresh_surface_id_preview(mesh):
+    surface_id = _ensure_mesh_int_attribute(mesh, SURFACE_ID_ATTRIBUTE, "FACE", 0)
+    preview = _ensure_mesh_color_attribute(
+        mesh, SURFACE_ID_PREVIEW_ATTRIBUTE, "CORNER", SURFACE_ID_PREVIEW_COLORS[0]
+    )
+    for polygon in mesh.polygons:
+        value = int(surface_id.data[polygon.index].value)
+        value = max(0, min(len(SURFACE_ID_PREVIEW_COLORS) - 1, value))
+        color = SURFACE_ID_PREVIEW_COLORS[value]
+        for loop_index in polygon.loop_indices:
+            preview.data[loop_index].color = color
+    mesh.update()
+    return preview
+
+
+def _ensure_mesh_surface_layers(mesh):
+    surface_id = _ensure_mesh_int_attribute(mesh, SURFACE_ID_ATTRIBUTE, "FACE", 0)
+    tint = _ensure_mesh_color_attribute(mesh, SURFACE_TINT_ATTRIBUTE, "CORNER", (1.0, 1.0, 1.0, 1.0))
+    masks = _ensure_mesh_color_attribute(mesh, SURFACE_MASK_ATTRIBUTE, "POINT", DEFAULT_MASK_COLOR)
+    _refresh_surface_id_preview(mesh)
+    return surface_id, tint, masks
+
+
+def _refresh_biome_preview_for_mesh(mesh, settings):
+    had_biome_uv = mesh.uv_layers.get(BIOME_UV_NAME) is not None
+    uv, preview = _ensure_mesh_biome_layers(mesh, settings)
+    if not had_biome_uv:
+        mesh["swp_palette_encoding_version"] = PALETTE_ENCODING_VERSION
+    expected = len(mesh.loops)
+    uv_count = len(uv.data)
+    preview_count = len(preview.data)
+    if uv_count != expected or preview_count != expected:
+        raise RuntimeError(
+            f"Biome corner data mismatch on {mesh.name}: "
+            f"UV={uv_count}, preview={preview_count}, mesh loops={expected}. "
+            "The addon attempted to repair stale layers; if this persists, "
+            "switch to Object Mode and use Refresh Biome Preview."
+        )
+    for loop_index in range(expected):
+        preview.data[loop_index].color = _biome_preview_color(settings, uv.data[loop_index].uv)
+    mesh.update()
+    _set_active_color_attribute(mesh, BIOME_PREVIEW_ATTRIBUTE)
+
+
+def _refresh_world_biome_preview(root, settings):
+    count = 0
+    for obj in get_world_mesh_objects(root):
+        _refresh_biome_preview_for_mesh(obj.data, settings)
+        count += 1
+    root["swp_biome_preview_dirty"] = False
+    return count
+
+
+def _get_or_create_biome_matrix(root, settings):
+    steps = _palette_steps(settings)
+    size = BIOME_LIMIT * steps
+    name = f"SW_BiomeMatrix_{root.name}"
+    image = settings.palette_image
+    if image is None or image.get(PALETTE_IMAGE_TAG, "") != root.name:
+        image = bpy.data.images.new(
+            name=name,
+            width=size,
+            height=size,
+            alpha=True,
+            float_buffer=True,
+        )
+        settings.palette_image = image
+    elif tuple(image.size) != (size, size):
+        image.scale(size, size)
+
+    # Pixel order is bottom row to top row. Each matrix tile is 16 x 16 (or the
+    # configured step count) and repeats the same horizontal gradient vertically.
+    pixel_count = size * size
+    pixels = [0.0] * (pixel_count * 4)
+    for y in range(size):
+        source_index = min(BIOME_LIMIT - 1, y // steps)
+        source_color = _biome_color(settings, source_index) if source_index < len(settings.biomes) else (0.12, 0.12, 0.12, 1.0)
+        for x in range(size):
+            target_index = min(BIOME_LIMIT - 1, x // steps)
+            target_color = _biome_color(settings, target_index) if target_index < len(settings.biomes) else (0.12, 0.12, 0.12, 1.0)
+            t = (x % steps) / float(max(1, steps - 1))
+            color = _mix_colors(source_color, target_color, t)
+            offset = (y * size + x) * 4
+            pixels[offset:offset + 4] = color
+    image.pixels.foreach_set(pixels)
+    image.update()
+    image[PALETTE_IMAGE_TAG] = root.name
+    image["swp_palette_layout"] = "8 source rows x 8 target columns; horizontal gradients"
+    image["swp_palette_steps_per_pair"] = steps
+    try:
+        image.pack()
+    except Exception:
+        pass
+    root["swp_biome_palette_image"] = image.name
+    root["swp_biome_palette_size"] = size
+    root["swp_biome_palette_steps"] = steps
+    root["swp_biome_palette_dirty"] = False
+    return image
+
+
+def _sync_biome_metadata(root, mark_palette_dirty=False):
+    settings = get_world_settings(root)
+    if settings is None:
+        return
+    biome_data = []
+    for index, item in enumerate(settings.biomes):
+        biome_data.append({
+            "index": index,
+            "name": item.name,
+            "color": [float(v) for v in item.color],
+        })
+    root["swp_schema_version"] = 2
+    root["swp_biome_uv_layer"] = BIOME_UV_NAME
+    root["swp_biome_preview_attribute"] = BIOME_PREVIEW_ATTRIBUTE
+    root["swp_biome_palette_json"] = json.dumps(biome_data, ensure_ascii=False, separators=(",", ":"))
+    root["swp_biome_palette_steps"] = _palette_steps(settings)
+    if mark_palette_dirty:
+        root["swp_biome_palette_dirty"] = True
+
+
+def _initialize_world_settings(root, encoding_version=PALETTE_ENCODING_VERSION):
+    settings = get_world_settings(root)
+    if settings is None:
+        raise RuntimeError("SphereWorld settings are unavailable. Disable and re-enable the addon.")
+    if len(settings.biomes) == 0:
+        for index, (name, color) in enumerate(DEFAULT_BIOMES):
+            item = settings.biomes.add()
+            item.name = name
+            item.color = color
+            item.position = 0.08 + index * (0.84 / max(1, len(DEFAULT_BIOMES) - 1))
+    elif int(encoding_version) < PALETTE_ENCODING_VERSION:
+        # A newly-created root may be wrapping meshes exported from the old 1D workflow.
+        for index, item in enumerate(settings.biomes):
+            item.position = 0.08 + index * (0.84 / max(1, len(settings.biomes) - 1))
+    settings.active_biome_index = min(settings.active_biome_index, len(settings.biomes) - 1)
+    settings.transition_target_index = min(1, len(settings.biomes) - 1)
+    root["swp_palette_encoding_version"] = int(encoding_version)
+    _sync_biome_metadata(root, mark_palette_dirty=True)
+
+
+def _on_biome_value_changed(self, context):
+    owner = getattr(self, "id_data", None)
+    if owner is not None and _is_world_root(owner):
+        try:
+            _sync_biome_metadata(owner, mark_palette_dirty=True)
+        except Exception:
+            pass
+
+
+def _legacy_u_to_matrix_uv(old_u, settings):
+    """Convert one legacy 1D palette coordinate to the current matrix encoding."""
+    if not settings.biomes:
+        return _encode_biome_uv(0, 0, 0.0, _palette_steps(settings))
+    ordered = sorted(
+        [(index, item) for index, item in enumerate(settings.biomes)],
+        key=lambda pair: float(getattr(pair[1], "position", pair[0] / max(1, len(settings.biomes) - 1))),
+    )
+    anchors = [(index, float(getattr(item, "position", index / max(1, len(ordered) - 1))))
+               for index, item in ordered]
+    old_u = _clamp(old_u)
+    source = anchors[0][0]
+    target = source
+    blend = 0.0
+    if old_u >= anchors[-1][1]:
+        source = target = anchors[-1][0]
+    elif old_u > anchors[0][1]:
+        for left, right in zip(anchors[:-1], anchors[1:]):
+            if left[1] <= old_u <= right[1]:
+                source, target = left[0], right[0]
+                blend = (old_u - left[1]) / max(1.0e-8, right[1] - left[1])
+                if blend <= 1.0e-5:
+                    target, blend = source, 0.0
+                break
+    return _encode_biome_uv(source, target, blend, _palette_steps(settings))
+
+
+def _migrate_single_mesh_legacy_uv(mesh, settings):
+    """Convert one mesh's 1D U-position data from addon 1.0.x."""
+    uv = mesh.uv_layers.get(BIOME_UV_NAME)
+    if uv is None:
+        return 0
+    expected = len(mesh.loops)
+    if len(uv.data) != expected:
+        raise RuntimeError(
+            f"Cannot migrate legacy biome UV on {mesh.name}: "
+            f"UV corners={len(uv.data)}, mesh loops={expected}. "
+            "Switch to Object Mode and run Refresh Biome Preview."
+        )
+    changed = 0
+    for item in uv.data:
+        item.uv = _legacy_u_to_matrix_uv(item.uv.x, settings)
+        changed += 1
+    mesh["swp_palette_encoding_version"] = PALETTE_ENCODING_VERSION
+    _refresh_biome_preview_for_mesh(mesh, settings)
+    return changed
+
+
+def _migrate_active_edit_mesh_legacy_uv(obj, settings):
+    """Migrate the active legacy mesh through its live Edit Mode BMesh.
+
+    Mesh datablocks can be stale while Blender is editing a live BMesh. Running
+    the old Object-Mode migration in that state caused false CORNER data-length
+    errors, so this path reads and writes the actual edit mesh.
+    """
+    mesh = obj.data
+    if int(mesh.get("swp_palette_encoding_version", 1)) >= PALETTE_ENCODING_VERSION:
+        return 0
+    bm = bmesh.from_edit_mesh(mesh)
+    uv_layer = bm.loops.layers.uv.get(BIOME_UV_NAME)
+    if uv_layer is None:
+        uv_layer = bm.loops.layers.uv.new(BIOME_UV_NAME)
+        default_uv = _encode_biome_uv(0, 0, 0.0, _palette_steps(settings))
+        for face in bm.faces:
+            for loop in face.loops:
+                loop[uv_layer].uv = default_uv
+    preview_layer = _ensure_bmesh_float_color(bm, BIOME_PREVIEW_ATTRIBUTE)
+    changed = 0
+    for face in bm.faces:
+        for loop in face.loops:
+            loop[uv_layer].uv = _legacy_u_to_matrix_uv(loop[uv_layer].uv.x, settings)
+            loop[preview_layer] = _biome_preview_color(settings, loop[uv_layer].uv)
+            changed += 1
+    bmesh.update_edit_mesh(mesh, loop_triangles=True, destructive=False)
+    mesh["swp_palette_encoding_version"] = PALETTE_ENCODING_VERSION
+    return changed
+
+
+def _migrate_legacy_biome_uv(root, settings):
+    """Convert only meshes explicitly still using the 1D palette encoding.
+
+    A SphereWorld may contain meshes added at different addon versions, so the
+    migration is tracked per mesh rather than assuming every UV layer in the
+    world has the same encoding.
+    """
+    if not settings.biomes:
+        for index, (name, color) in enumerate(DEFAULT_BIOMES):
+            item = settings.biomes.add()
+            item.name = name
+            item.color = color
+            item.position = 0.08 + index * (0.84 / max(1, len(DEFAULT_BIOMES) - 1))
+
+    changed = 0
+    old_meshes = 0
+    for obj in get_world_mesh_objects(root):
+        uv = obj.data.uv_layers.get(BIOME_UV_NAME)
+        mesh_version = int(obj.data.get("swp_palette_encoding_version", 1))
+        if uv is None:
+            # Newly initialized meshes are already created with the current
+            # encoding by _ensure_mesh_biome_layers; mark them explicitly.
+            _ensure_mesh_biome_layers(obj.data, settings)
+            obj.data["swp_palette_encoding_version"] = PALETTE_ENCODING_VERSION
+            continue
+        if mesh_version < PALETTE_ENCODING_VERSION:
+            old_meshes += 1
+            changed += _migrate_single_mesh_legacy_uv(obj.data, settings)
+        else:
+            obj.data["swp_palette_encoding_version"] = PALETTE_ENCODING_VERSION
+
+    root["swp_palette_encoding_version"] = PALETTE_ENCODING_VERSION
+    _sync_biome_metadata(root, mark_palette_dirty=bool(old_meshes))
+    return changed
+
+
+# -----------------------------------------------------------------------------
+# MESH DATA / BMESH HELPERS
+# -----------------------------------------------------------------------------
+
+
+def _ensure_bmesh_float_color(bm, name):
+    layer = bm.loops.layers.float_color.get(name)
+    if layer is None:
+        layer = bm.loops.layers.float_color.new(name)
+    return layer
+
+
+def _ensure_bmesh_uv(bm, name):
+    layer = bm.loops.layers.uv.get(name)
+    if layer is None:
+        layer = bm.loops.layers.uv.new(name)
+    return layer
+
+
+def _ensure_bmesh_face_int(bm, name):
+    layer = bm.faces.layers.int.get(name)
+    if layer is None:
+        layer = bm.faces.layers.int.new(name)
+    return layer
+
+
+def _apply_bmesh_edit(obj, context, callback):
+    mesh = obj.data
+    if context.mode == "EDIT_MESH":
+        bm = bmesh.from_edit_mesh(mesh)
+        result = callback(bm)
+        bmesh.update_edit_mesh(mesh, loop_triangles=True, destructive=False)
+    else:
+        bm = bmesh.new()
+        try:
+            bm.from_mesh(mesh)
+            result = callback(bm)
+            bm.to_mesh(mesh)
+            mesh.update()
+        finally:
+            bm.free()
+    return result
+
+
+def _ensure_mesh_world_data(mesh, settings):
+    _ensure_mesh_biome_layers(mesh, settings)
+    _ensure_mesh_surface_layers(mesh)
+
+
+def _create_base_planet_mesh(context, root, create_settings):
+    radius = float(create_settings.planet_radius)
+    subdivisions = int(create_settings.icosphere_subdivisions)
+    inward_normals = bool(create_settings.inward_normals)
+    smooth_shading = bool(create_settings.smooth_shading)
+    vertices, faces = _build_icosphere_geometry(radius, subdivisions, inward_normals)
+    mesh = bpy.data.meshes.new("SphereWorld_PlanetSurface_Mesh")
+    try:
+        mesh.from_pydata(vertices, [], faces)
+        mesh.validate(verbose=False)
+        mesh.update(calc_edges=True)
+        for polygon in mesh.polygons:
+            polygon.use_smooth = smooth_shading
+        settings = get_world_settings(root)
+        _ensure_mesh_world_data(mesh, settings)
+        _refresh_biome_preview_for_mesh(mesh, settings)
+        obj = bpy.data.objects.new("Planet_Surface", mesh)
+        collection = root.users_collection[0] if root.users_collection else context.collection
+        collection.objects.link(obj)
+        obj.parent = root
+        obj.matrix_world = root.matrix_world.copy()
+        obj[WORLD_MEMBER_FLAG] = True
+        obj["swp_geometry_role"] = "planet_surface"
+        obj["swp_planet_radius_initial"] = radius
+        obj["swp_icosphere_subdivisions_initial"] = subdivisions
+        obj["swp_normals_inward"] = inward_normals
+        root["swp_initial_planet_radius"] = radius
+        root["swp_initial_icosphere_subdivisions"] = subdivisions
+        root["swp_surface_mesh_name"] = obj.name
+        return obj
+    except Exception:
+        if mesh.users == 0:
+            bpy.data.meshes.remove(mesh)
+        raise
+
+
+# -----------------------------------------------------------------------------
+# WORLD GEOMETRY ANALYSIS
+# -----------------------------------------------------------------------------
+
+
+def _object_should_be_analyzed(obj):
+    if obj.type != "MESH":
+        return False
+    if bool(obj.get(EXCLUDE_AREA_FLAG, False)) or bool(getattr(obj, "swp_exclude_from_area", False)):
+        return False
+    if obj.name.lower().endswith(COLLISION_SUFFIX):
+        return False
     return True
 
 
+def analyze_world_geometry(context, root):
+    if root is None or not _is_world_root(root):
+        raise RuntimeError("No valid SphereWorld root was found")
+    if context.mode != "OBJECT":
+        raise RuntimeError("Switch to Object Mode before analyzing the world")
+
+    depsgraph = context.evaluated_depsgraph_get()
+    scale_length = _safe_float(context.scene.unit_settings.scale_length, 1.0)
+    if scale_length <= 0.0:
+        scale_length = 1.0
+    area_scale = scale_length * scale_length
+
+    total_area_bu2 = 0.0
+    total_triangles = total_polygons = total_vertices = analyzed_objects = 0
+    per_object = []
+    bounds_min = Vector((float("inf"),) * 3)
+    bounds_max = Vector((float("-inf"),) * 3)
+    radial_min, radial_max = float("inf"), 0.0
+    center = _root_center_world(root)
+    excluded_collision = excluded_flagged = 0
+
+    for source_obj in get_world_mesh_objects(root):
+        if source_obj.name.lower().endswith(COLLISION_SUFFIX):
+            excluded_collision += 1
+            continue
+        if bool(source_obj.get(EXCLUDE_AREA_FLAG, False)) or bool(getattr(source_obj, "swp_exclude_from_area", False)):
+            excluded_flagged += 1
+            continue
+        if not _object_should_be_analyzed(source_obj):
+            continue
+
+        evaluated_obj = source_obj.evaluated_get(depsgraph)
+        evaluated_mesh = None
+        try:
+            evaluated_mesh = evaluated_obj.to_mesh(preserve_all_data_layers=True, depsgraph=depsgraph)
+            if evaluated_mesh is None:
+                continue
+            evaluated_mesh.calc_loop_triangles()
+            matrix_world = evaluated_obj.matrix_world.copy()
+            world_coords = [matrix_world @ vertex.co for vertex in evaluated_mesh.vertices]
+            object_area = 0.0
+            for triangle in evaluated_mesh.loop_triangles:
+                p0, p1, p2 = (world_coords[i] for i in triangle.vertices)
+                object_area += 0.5 * (p1 - p0).cross(p2 - p0).length
+
+            used_vertices = {i for tri in evaluated_mesh.loop_triangles for i in tri.vertices}
+            for index in used_vertices:
+                point = world_coords[index]
+                for axis in range(3):
+                    bounds_min[axis] = min(bounds_min[axis], point[axis])
+                    bounds_max[axis] = max(bounds_max[axis], point[axis])
+                radial = (point - center).length
+                radial_min = min(radial_min, radial)
+                radial_max = max(radial_max, radial)
+
+            triangles = len(evaluated_mesh.loop_triangles)
+            polygons = len(evaluated_mesh.polygons)
+            vertices_count = len(evaluated_mesh.vertices)
+            total_area_bu2 += object_area
+            total_triangles += triangles
+            total_polygons += polygons
+            total_vertices += vertices_count
+            analyzed_objects += 1
+            per_object.append({
+                "object": source_obj.name,
+                "area_m2": object_area * area_scale,
+                "triangles": triangles,
+                "polygons": polygons,
+                "vertices": vertices_count,
+            })
+        finally:
+            if evaluated_mesh is not None:
+                evaluated_obj.to_mesh_clear()
+
+    if analyzed_objects == 0:
+        raise RuntimeError("The world contains no evaluated mesh surfaces to analyze")
+
+    total_area_m2 = total_area_bu2 * area_scale
+    dimensions_m = (bounds_max - bounds_min) * scale_length
+    radial_min_m = radial_min * scale_length
+    radial_max_m = radial_max * scale_length
+
+    notes = [
+        "Overlapping, internal, and duplicate surfaces are counted independently.",
+        "This is geometric surface area, not the area of a 2D projection.",
+    ]
+    if excluded_collision:
+        notes.append(f"Excluded {excluded_collision} mesh(es) tagged with {COLLISION_SUFFIX}.")
+    if excluded_flagged:
+        notes.append(f"Excluded {excluded_flagged} mesh(es) marked to be excluded from analysis.")
+
+    lines = [
+        "SphereWorld Geometry Analysis",
+        f"Calculated: {datetime.now().astimezone().isoformat(timespec='seconds')}",
+        f"Surface area: {total_area_m2:.6f} m² ({total_area_m2 / 1_000_000.0:.6f} km²)",
+        f"Area in Blender units: {total_area_bu2:.6f} BU²",
+        f"Meshes: {analyzed_objects}",
+        f"Vertices (evaluated): {total_vertices:,}",
+        f"Polygons (evaluated): {total_polygons:,}",
+        f"Triangles (evaluated): {total_triangles:,}",
+        "",
+        "World-space bounding dimensions (m):",
+        f"X: {dimensions_m.x:.3f}",
+        f"Y: {dimensions_m.y:.3f}",
+        f"Z: {dimensions_m.z:.3f}",
+        f"Distance from world root origin: {radial_min_m:.3f} .. {radial_max_m:.3f} m",
+        "",
+        "Per-object surface area:",
+    ]
+    for item in sorted(per_object, key=lambda value: value["area_m2"], reverse=True):
+        lines.append(f"{item['object']}: {item['area_m2']:.6f} m² | {item['triangles']:,} tris")
+    lines.extend(["", "Notes:"])
+    lines.extend(f"- {note}" for note in notes)
+
+    root["swp_analysis_area_m2"] = float(total_area_m2)
+    root["swp_analysis_area_km2"] = float(total_area_m2 / 1_000_000.0)
+    root["swp_analysis_area_bu2"] = float(total_area_bu2)
+    root["swp_analysis_mesh_count"] = int(analyzed_objects)
+    root["swp_analysis_vertex_count"] = int(total_vertices)
+    root["swp_analysis_polygon_count"] = int(total_polygons)
+    root["swp_analysis_triangle_count"] = int(total_triangles)
+    root["swp_analysis_radial_min_m"] = float(radial_min_m)
+    root["swp_analysis_radial_max_m"] = float(radial_max_m)
+    root["swp_analysis_report"] = "\n".join(lines)
+    root["swp_analysis_timestamp"] = datetime.now().astimezone().isoformat(timespec="seconds")
+    root["swp_analysis_per_object_json"] = json.dumps(per_object, ensure_ascii=False, separators=(",", ":"))
+
+    return {
+        "area_m2": total_area_m2,
+        "mesh_count": analyzed_objects,
+        "vertices": total_vertices,
+        "polygons": total_polygons,
+        "triangles": total_triangles,
+        "dimensions_m": dimensions_m,
+        "radial_min_m": radial_min_m,
+        "radial_max_m": radial_max_m,
+    }
+
+
 # -----------------------------------------------------------------------------
-# AUTOMATIC SINGLE-CHANNEL VERTEX PAINT
+# SURFACE MASK PAINT WORKFLOW (RGBA, SINGLE CHANNEL AT A TIME)
 # -----------------------------------------------------------------------------
+
+
+def _ensure_surface_mask(mesh):
+    attr = _ensure_mesh_color_attribute(mesh, SURFACE_MASK_ATTRIBUTE, "POINT", DEFAULT_MASK_COLOR)
+    if len(attr.data) != len(mesh.vertices):
+        raise RuntimeError(f"Surface mask point count mismatch on {mesh.name}")
+    return attr
+
 
 def _start_mask_paint(context, obj, mask_name):
     global _paint_session
     if mask_name not in MASK_CHANNELS:
-        raise ValueError(f"Unknown material mask: {mask_name}")
-    if obj is None or obj.type != "MESH":
-        raise RuntimeError("Select a SphereWorld mesh region or sphere preview first")
-
+        raise ValueError(f"Unknown surface mask: {mask_name}")
+    if obj is None or obj.type != "MESH" or find_world_root_from_object(obj) is None:
+        raise RuntimeError("Select a mesh belonging to a SphereWorld")
+    if context.mode != "OBJECT":
+        raise RuntimeError("Switch to Object Mode before starting a surface-mask paint session")
     if _paint_session is not None:
-        old_obj = bpy.data.objects.get(_paint_session["object_name"])
-        if old_obj is not None:
-            _finish_mask_paint(old_obj)
-            if not _ensure_object_mode(context):
-                raise RuntimeError("Could not leave the previous Vertex Paint session")
-            _auto_commit_object(old_obj)
-        _paint_session = None
+        previous = bpy.data.objects.get(_paint_session.get("object_name", ""))
+        if previous is not None:
+            _finish_mask_paint(previous)
 
-    if context.mode in SCULPT_MODES:
-        _auto_commit_object(obj)
-    if not _ensure_object_mode(context):
-        raise RuntimeError("Could not leave the current mode")
-
-    root = find_planet_root_from_object(obj)
-    if root is None:
-        raise RuntimeError("The selected mesh is not part of a SphereWorld planet")
-
-    mask_attr, _base_attr, _snow, _base_snow = _ensure_mask_attributes(obj.data)
-    proxy = obj.data.color_attributes.get(MASK_PROXY_ATTRIBUTE)
+    mask = _ensure_surface_mask(obj.data)
+    proxy = obj.data.color_attributes.get(SURFACE_MASK_PROXY_ATTRIBUTE)
     if proxy is not None:
         obj.data.color_attributes.remove(proxy)
-    proxy = _new_color_attribute(obj.data, MASK_PROXY_ATTRIBUTE)
+    proxy = obj.data.color_attributes.new(
+        name=SURFACE_MASK_PROXY_ATTRIBUTE,
+        type="FLOAT_COLOR",
+        domain="POINT",
+    )
     channel = MASK_CHANNELS[mask_name]
     for index in range(len(obj.data.vertices)):
-        value = max(0.0, min(1.0, float(mask_attr.data[index].color[channel])))
+        value = _clamp(mask.data[index].color[channel])
         proxy.data[index].color = (value, value, value, 1.0)
+    _set_active_color_attribute(obj.data, SURFACE_MASK_PROXY_ATTRIBUTE)
+    _paint_session = {"object_name": obj.name, "channel": channel, "mask_name": mask_name}
 
-    _set_active_color(obj.data, proxy)
-    _select_object(context, obj)
-    _paint_session = {
-        "object_name": obj.name,
-        "channel": channel,
-        "mask_name": mask_name,
-        "proxy_name": MASK_PROXY_ATTRIBUTE,
-    }
-    root["sw_active_mask"] = mask_name
-    root["sw_status"] = (
-        f"Painting {mask_name}. Paint white to increase the mask and black to reduce it. "
-        "The channel is merged automatically when you leave Vertex Paint."
-    )
-
-    # Use neutral grayscale brush colors so the proxy remains a single-channel value.
     paint = getattr(context.tool_settings, "vertex_paint", None)
     brush = getattr(paint, "brush", None) if paint else None
     if brush is not None:
         try:
             brush.color = (1.0, 1.0, 1.0)
-        except Exception:
-            pass
-        try:
             brush.secondary_color = (0.0, 0.0, 0.0)
         except Exception:
             pass
-
     bpy.ops.object.mode_set(mode="VERTEX_PAINT")
+    _enable_vertex_color_view(context)
 
 
 def _finish_mask_paint(obj):
     global _paint_session
-    if _paint_session is None or obj is None:
+    if _paint_session is None or obj is None or obj.name != _paint_session.get("object_name"):
         return False
-    if obj.name != _paint_session.get("object_name"):
-        return False
-
     mesh = obj.data
     channel = int(_paint_session["channel"])
-    proxy_name = _paint_session["proxy_name"]
-    mask_attr, _base_attr, _snow, _base_snow = _ensure_mask_attributes(mesh)
-    proxy = mesh.color_attributes.get(proxy_name)
-    if proxy is not None and len(proxy.data) == len(mesh.vertices):
+    mask = mesh.color_attributes.get(SURFACE_MASK_ATTRIBUTE)
+    proxy = mesh.color_attributes.get(SURFACE_MASK_PROXY_ATTRIBUTE)
+    if mask is not None and proxy is not None and len(mask.data) == len(mesh.vertices) == len(proxy.data):
         for index in range(len(mesh.vertices)):
-            color = list(mask_attr.data[index].color)
-            value = max(0.0, min(1.0, float(proxy.data[index].color[0])))
-            color[channel] = value
-            mask_attr.data[index].color = tuple(color)
+            color = list(mask.data[index].color)
+            color[channel] = _clamp(proxy.data[index].color[0])
+            mask.data[index].color = tuple(color)
         mesh.color_attributes.remove(proxy)
         mesh.update()
-    _set_active_color(mesh, mask_attr)
+    elif proxy is not None:
+        mesh.color_attributes.remove(proxy)
+    _set_active_color_attribute(mesh, SURFACE_MASK_ATTRIBUTE)
     _paint_session = None
     return True
 
 
-def _auto_commit_object(obj):
+def _paint_commit_timer():
+    global _paint_session
+    if _paint_session is None:
+        return 0.5
+    obj = bpy.data.objects.get(_paint_session.get("object_name", ""))
     if obj is None:
-        return
+        _paint_session = None
+        return 0.5
+    if bpy.context.mode == "PAINT_VERTEX" and bpy.context.active_object == obj:
+        return 0.25
     _finish_mask_paint(obj)
-    root = find_planet_root_from_object(obj)
-    if root is None:
-        return
-    role = obj.get(ROLE_KEY, "")
-    try:
-        if role == "sphere_preview":
-            commit_sphere_sculpt_to_flat(root)
-        elif role == "flat_region":
-            sync_flat_regions(root)
-    except Exception as exc:
-        root["sw_status"] = f"Automatic sync failed: {exc}"
-        print(f"[SphereWorld] {root['sw_status']}")
-
-
-def auto_commit_timer():
-    global _tracked_sculpt_object_name, _paint_session
-    try:
-        context = bpy.context
-        mode = getattr(context, "mode", "")
-        active = getattr(context, "active_object", None)
-
-        if _paint_session is not None:
-            session_obj = bpy.data.objects.get(_paint_session["object_name"])
-            if session_obj is None:
-                _paint_session = None
-            elif mode in {"PAINT_VERTEX", "VERTEX_PAINT"} and active == session_obj:
-                _tracked_sculpt_object_name = session_obj.name
-                return 0.1
-            else:
-                _finish_mask_paint(session_obj)
-                _auto_commit_object(session_obj)
-                _tracked_sculpt_object_name = None
-
-        if mode in SCULPT_MODES and active is not None:
-            role = active.get(ROLE_KEY, "")
-            if role in {"flat_region", "sphere_preview"}:
-                if (_tracked_sculpt_object_name is not None
-                        and _tracked_sculpt_object_name != active.name):
-                    previous = bpy.data.objects.get(_tracked_sculpt_object_name)
-                    _auto_commit_object(previous)
-                _tracked_sculpt_object_name = active.name
-        elif _tracked_sculpt_object_name is not None:
-            previous = bpy.data.objects.get(_tracked_sculpt_object_name)
-            _auto_commit_object(previous)
-            _tracked_sculpt_object_name = None
-    except Exception as exc:
-        print(f"[SphereWorld] Auto-commit timer error: {exc}")
-    return 0.1
+    return 0.5
 
 
 # -----------------------------------------------------------------------------
-# FLAT STATE COLLECTION AND SEAM SYNCHRONIZATION
+# PROPERTY GROUPS
 # -----------------------------------------------------------------------------
 
-def _collect_flat_state(root):
-    radius = float(root.get("sw_radius", 1000.0))
-    epsilon = _position_epsilon(radius)
-    regions = get_flat_regions(root)
-    records = {}
 
-    for region in regions:
-        mesh = region.data
-        id_attr = _get_id_attribute(mesh)
-        base_attr = _get_base_position_attribute(mesh)
-        chart_attr = mesh.attributes.get(FLAT_CHART_ATTRIBUTE)
-        base_flat, frame_x, frame_y, frame_n = _ensure_region_mapping_attributes(root, region)
-        mask_attr, base_mask_attr, snow_attr, base_snow_attr = _ensure_mask_attributes(mesh)
-        if id_attr is None or base_attr is None or chart_attr is None:
-            raise RuntimeError(f"Missing vertex identity data on {region.name}")
-
-        for index, vertex in enumerate(mesh.vertices):
-            vertex_id = int(id_attr.data[index].value)
-            baseline = Vector(base_attr.data[index].vector)
-            candidate = flat_to_sphere(
-                vertex.co, base_flat.data[index].vector, baseline,
-                frame_x.data[index].vector, frame_y.data[index].vector, frame_n.data[index].vector,
-            )
-            current_color = tuple(mask_attr.data[index].color)
-            baseline_color = tuple(base_mask_attr.data[index].color)
-            current_snow = float(snow_attr.data[index].value)
-            baseline_snow = float(base_snow_attr.data[index].value)
-
-            record = records.setdefault(vertex_id, {
-                "baseline_positions": [], "changed_positions": [],
-                "baseline_masks": [], "changed_masks": [],
-                "baseline_snow": [], "changed_snow": [],
-            })
-            record["baseline_positions"].append(baseline)
-            if (candidate - baseline).length > epsilon:
-                record["changed_positions"].append(candidate)
-            record["baseline_masks"].append(baseline_color)
-            if _color_distance(current_color, baseline_color) > 1.0e-5:
-                record["changed_masks"].append(current_color)
-            record["baseline_snow"].append(baseline_snow)
-            if abs(current_snow - baseline_snow) > 1.0e-5:
-                record["changed_snow"].append(current_snow)
-
-    canonical = {}
-    for vertex_id, record in records.items():
-        if not record["baseline_positions"]:
-            continue
-        baseline_position = record["baseline_positions"][0]
-        changed_positions = record["changed_positions"]
-        chosen_position = (_average_vectors(changed_positions)
-                           if changed_positions else baseline_position.copy())
-        baseline_color = record["baseline_masks"][0] if record["baseline_masks"] else DEFAULT_MASK_COLOR
-        changed_colors = record["changed_masks"]
-        chosen_color = _average_colors(changed_colors) if changed_colors else tuple(baseline_color)
-        baseline_snow = record["baseline_snow"][0] if record["baseline_snow"] else 0.0
-        chosen_snow = (sum(record["changed_snow"]) / len(record["changed_snow"])
-                       if record["changed_snow"] else baseline_snow)
-        canonical[vertex_id] = {
-            "position": chosen_position,
-            "mask": chosen_color,
-            "snow": chosen_snow,
-            "position_changed": bool(changed_positions),
-            "mask_changed": bool(changed_colors),
-            "snow_changed": bool(record["changed_snow"]),
-        }
-    return canonical
+class SWP_CreateSettings(bpy.types.PropertyGroup):
+    planet_radius: FloatProperty(name="Planet Radius", default=1000.0, min=0.001, max=100000000.0, precision=3)
+    icosphere_subdivisions: IntProperty(name="Icosphere Subdivisions", default=5, min=1, max=8)
+    inward_normals: BoolProperty(name="Inward-Facing Normals", default=True)
+    smooth_shading: BoolProperty(name="Smooth Shading", default=True)
+    use_cursor_location: BoolProperty(name="Place Center at 3D Cursor", default=False)
 
 
-def sync_flat_regions(root):
-    if root is None:
-        raise RuntimeError("No SphereWorld planet is selected")
-    regions = get_flat_regions(root)
-    if len(regions) != 6:
-        raise RuntimeError("Expected six flat regions")
-    canonical = _collect_flat_state(root)
-    pending = {}
+class SWP_BiomeEntry(bpy.types.PropertyGroup):
+    name: StringProperty(name="Biome", default="Biome", update=_on_biome_value_changed)
+    # Retained invisibly so existing 1.0.x files can migrate their old 1D UV values.
+    position: FloatProperty(name="Legacy Palette U", default=0.5, min=0.0, max=1.0, options={"HIDDEN"})
+    transition_width: FloatProperty(name="Legacy Transition Width", default=0.025, min=0.0, max=0.5, options={"HIDDEN"})
+    color: FloatVectorProperty(
+        name="Biome Color",
+        subtype="COLOR",
+        size=4,
+        min=0.0,
+        max=1.0,
+        default=(0.3, 0.5, 0.3, 1.0),
+        update=_on_biome_value_changed,
+    )
 
-    for region in regions:
-        mesh = region.data
-        id_attr = _get_id_attribute(mesh)
-        base_attr = _get_base_position_attribute(mesh)
-        base_flat, frame_x, frame_y, frame_n = _ensure_region_mapping_attributes(root, region)
-        mask_attr, base_mask_attr, snow_attr, base_snow_attr = _ensure_mask_attributes(mesh)
-        coords, positions, colors, snows = [], [], [], []
-        for index, item in enumerate(id_attr.data):
-            vertex_id = int(item.value)
-            data = canonical.get(vertex_id)
-            if data is None:
-                raise RuntimeError(f"Unknown shared vertex ID {vertex_id}")
-            coords.append(sphere_to_flat(
-                data["position"], base_flat.data[index].vector, base_attr.data[index].vector,
-                frame_x.data[index].vector, frame_y.data[index].vector, frame_n.data[index].vector,
-            ))
-            positions.append(data["position"])
-            colors.append(data["mask"])
-            snows.append(data["snow"])
-        pending[region.name] = (coords, positions, colors, snows,
-                                base_attr, base_flat, mask_attr, base_mask_attr, snow_attr, base_snow_attr)
 
-    changed_ids = sum(1 for data in canonical.values()
-                      if data["position_changed"] or data["mask_changed"] or data["snow_changed"])
-    for region in regions:
-        mesh = region.data
-        coords, positions, colors, snows, base_attr, base_flat, mask_attr, base_mask_attr, snow_attr, base_snow_attr = pending[region.name]
-        for index, vertex in enumerate(mesh.vertices):
-            vertex.co = coords[index]
-            base_attr.data[index].vector = positions[index]
-            base_flat.data[index].vector = coords[index]
-            mask_attr.data[index].color = colors[index]
-            base_mask_attr.data[index].color = colors[index]
-            snow_attr.data[index].value = snows[index]
-            base_snow_attr.data[index].value = snows[index]
-        mesh.update()
-    root["sw_status"] = f"Regions synchronized. Updated shared points: {changed_ids}."
-    return changed_ids
+class SWP_WorldSettings(bpy.types.PropertyGroup):
+    biomes: CollectionProperty(type=SWP_BiomeEntry)
+    active_biome_index: IntProperty(name="Source Biome", default=0, min=0)
+    transition_target_index: IntProperty(name="Target Biome", default=1, min=0)
+    palette_steps: IntProperty(
+        name="Samples per Gradient",
+        description="Number of samples along each ordered biome-to-biome gradient",
+        default=DEFAULT_PALETTE_STEPS,
+        min=2,
+        max=64,
+        update=_on_biome_value_changed,
+    )
+    palette_image: PointerProperty(name="Generated Biome Matrix", type=bpy.types.Image)
+    reference_palette_image: PointerProperty(name="Reference Palette Image", type=bpy.types.Image)
+    # Retained for compatibility with the earlier 1D palette implementation.
+    palette_width: IntProperty(name="Legacy Palette Width", default=256, min=8, max=4096, options={"HIDDEN"})
+    palette_row: FloatProperty(name="Legacy Palette Row", default=0.5, min=0.0, max=1.0, options={"HIDDEN"})
+    uv_layer_name: StringProperty(name="Biome UV Layer", default=BIOME_UV_NAME)
+    transition_axis: EnumProperty(
+        name="Gradient Axis",
+        items=(("X", "World X", "Use world X coordinate"),
+               ("Y", "World Y", "Use world Y coordinate"),
+               ("Z", "World Z", "Use world Z coordinate")),
+        default="X",
+    )
+    surface_slot: EnumProperty(name="Surface Slot", items=SURFACE_SLOT_ITEMS, default="0")
+    surface_tint: FloatVectorProperty(
+        name="Surface Tint",
+        subtype="COLOR",
+        size=4,
+        min=0.0,
+        max=1.0,
+        default=(1.0, 1.0, 1.0, 1.0),
+    )
+    sample_u: FloatProperty(name="Sample U", default=0.5, min=0.0, max=1.0, precision=3)
+    sample_v: FloatProperty(name="Sample V", default=0.5, min=0.0, max=1.0, precision=3)
 
 
 # -----------------------------------------------------------------------------
-# SPHERE MESH BUILD / COMMIT
+# WORLD OPERATORS
 # -----------------------------------------------------------------------------
 
-def _validate_closed_manifold(mesh, resolution):
-    expected_vertices = 6 * resolution * resolution + 2
-    expected_faces = 6 * resolution * resolution
-    expected_edges = 12 * resolution * resolution
-    if len(mesh.vertices) != expected_vertices:
-        raise RuntimeError(f"Sphere vertex count mismatch: {len(mesh.vertices)} instead of {expected_vertices}")
-    if len(mesh.polygons) != expected_faces:
-        raise RuntimeError(f"Sphere face count mismatch: {len(mesh.polygons)} instead of {expected_faces}")
-    bm = bmesh.new()
-    try:
-        bm.from_mesh(mesh)
-        bad_edges = [edge for edge in bm.edges if len(edge.link_faces) != 2]
-        if bad_edges:
-            raise RuntimeError(f"Sphere is not closed: {len(bad_edges)} edge(s) are not manifold")
-        if len(bm.edges) != expected_edges:
-            raise RuntimeError(f"Sphere edge count mismatch: {len(bm.edges)} instead of {expected_edges}")
-    finally:
-        bm.free()
 
-
-def build_sphere_mesh(root):
-    sync_flat_regions(root)
-    canonical = _collect_flat_state(root)
-    if not canonical:
-        raise RuntimeError("No region vertex data found")
-    regions = get_flat_regions(root)
-    if len(regions) != 6:
-        raise RuntimeError("Expected six flat regions")
-
-    vertex_ids = sorted(canonical.keys())
-    id_to_index = {vertex_id: index for index, vertex_id in enumerate(vertex_ids)}
-    vertices = [tuple(canonical[vertex_id]["position"]) for vertex_id in vertex_ids]
-    mask_values = [canonical[vertex_id]["mask"] for vertex_id in vertex_ids]
-    snow_values = [canonical[vertex_id]["snow"] for vertex_id in vertex_ids]
-    faces = []
-    for region in regions:
-        id_attr = _get_id_attribute(region.data)
-        for polygon in region.data.polygons:
-            faces.append(tuple(id_to_index[int(id_attr.data[i].value)] for i in polygon.vertices))
-
-    sphere_mesh = bpy.data.meshes.new("SphereWorld_SphereMesh")
-    try:
-        sphere_mesh.from_pydata(vertices, [], faces)
-        sphere_mesh.update()
-        _orient_mesh(sphere_mesh, bool(root.get("sw_inward_normals", True)), spherical=True)
-        _validate_closed_manifold(sphere_mesh, int(root.get("sw_resolution", 128)))
-        _write_mesh_attributes(
-            sphere_mesh, vertex_ids, vertices, mask_values=mask_values, snow_values=snow_values,
-        )
-        return sphere_mesh
-    except Exception:
-        if sphere_mesh.users == 0:
-            bpy.data.meshes.remove(sphere_mesh)
-        raise
-
-
-def commit_sphere_sculpt_to_flat(root):
-    preview = get_sphere_preview(root)
-    if preview is None:
-        return 0
-
-    radius = float(root.get("sw_radius", 1000.0))
-    epsilon = _position_epsilon(radius)
-    mesh = preview.data
-    id_attr = _get_id_attribute(mesh)
-    base_attr = _get_base_position_attribute(mesh)
-    if id_attr is None or base_attr is None:
-        raise RuntimeError("Sphere preview lost vertex IDs. Remesh/Dyntopo topology changes are not supported.")
-    if len(id_attr.data) != len(mesh.vertices) or len(base_attr.data) != len(mesh.vertices):
-        raise RuntimeError("Sphere preview vertex identity data is incomplete")
-
-    mask_attr, base_mask_attr, snow_attr, base_snow_attr = _ensure_mask_attributes(mesh)
-    expected = set()
-    for region in get_flat_regions(root):
-        ids = _get_id_attribute(region.data)
-        if ids is None:
-            raise RuntimeError(f"Missing vertex IDs on {region.name}")
-        expected.update(int(item.value) for item in ids.data)
-
-    ids = [int(item.value) for item in id_attr.data]
-    if len(set(ids)) != len(ids) or set(ids) != expected:
-        raise RuntimeError("Sphere preview topology or vertex IDs changed. Flat regions were left untouched.")
-
-    positions_by_id, masks_by_id, snow_by_id = {}, {}, {}
-    changed_count = 0
-    for index, vertex_id in enumerate(ids):
-        baseline_position = Vector(base_attr.data[index].vector)
-        current_position = Vector(mesh.vertices[index].co)
-        if (current_position - baseline_position).length > epsilon:
-            positions_by_id[vertex_id] = current_position
-            changed_count += 1
-        else:
-            positions_by_id[vertex_id] = baseline_position
-
-        current_mask = tuple(mask_attr.data[index].color)
-        baseline_mask = tuple(base_mask_attr.data[index].color)
-        masks_by_id[vertex_id] = current_mask if _color_distance(current_mask, baseline_mask) > 1.0e-5 else baseline_mask
-        current_snow = float(snow_attr.data[index].value)
-        baseline_snow = float(base_snow_attr.data[index].value)
-        snow_by_id[vertex_id] = current_snow if abs(current_snow - baseline_snow) > 1.0e-5 else baseline_snow
-
-    pending = {}
-    for region in get_flat_regions(root):
-        region_mesh = region.data
-        region_ids = _get_id_attribute(region_mesh)
-        region_base = _get_base_position_attribute(region_mesh)
-        base_flat, frame_x, frame_y, frame_n = _ensure_region_mapping_attributes(root, region)
-        converted = []
-        for index, item in enumerate(region_ids.data):
-            vertex_id = int(item.value)
-            converted.append(sphere_to_flat(
-                positions_by_id[vertex_id], base_flat.data[index].vector, region_base.data[index].vector,
-                frame_x.data[index].vector, frame_y.data[index].vector, frame_n.data[index].vector,
-            ))
-        pending[region.name] = converted
-
-    for region in get_flat_regions(root):
-        region_mesh = region.data
-        region_ids = _get_id_attribute(region_mesh)
-        region_base = _get_base_position_attribute(region_mesh)
-        region_base_flat = _get_base_flat_position_attribute(region_mesh)
-        region_mask, region_base_mask, region_snow, region_base_snow = _ensure_mask_attributes(region_mesh)
-        converted = pending[region.name]
-        for index, vertex in enumerate(region_mesh.vertices):
-            vertex_id = int(region_ids.data[index].value)
-            vertex.co = converted[index]
-            region_base.data[index].vector = positions_by_id[vertex_id]
-            region_base_flat.data[index].vector = converted[index]
-            region_mask.data[index].color = masks_by_id[vertex_id]
-            region_base_mask.data[index].color = masks_by_id[vertex_id]
-            region_snow.data[index].value = snow_by_id[vertex_id]
-            region_base_snow.data[index].value = snow_by_id[vertex_id]
-        region_mesh.update()
-
-    for index, vertex_id in enumerate(ids):
-        base_attr.data[index].vector = positions_by_id[vertex_id]
-        mask_attr.data[index].color = masks_by_id[vertex_id]
-        base_mask_attr.data[index].color = masks_by_id[vertex_id]
-        snow_attr.data[index].value = snow_by_id[vertex_id]
-        base_snow_attr.data[index].value = snow_by_id[vertex_id]
-    mesh.update()
-    root["sw_status"] = f"Sphere sculpt committed automatically. Updated vertices: {changed_count}."
-    return changed_count
-
-
-# -----------------------------------------------------------------------------
-# FLAT REGION CREATION AND DISPLAY MODE
-# -----------------------------------------------------------------------------
-
-def _create_region_object(collection, root, face_index, radius, resolution,
-                           inward_normals, global_lookup, canonical_positions, chart_owner):
-    face_name, fixed_axis, sign, u_axis, v_axis, *_ = FACE_DEFS[face_index]
-    vertices, vertex_ids, base_positions, chart_faces, faces, grid = [], [], [], [], [], []
-
-    for j in range(resolution + 1):
-        row = []
-        cube_v = -resolution + 2 * j
-        v = cube_v / float(resolution)
-        for i in range(resolution + 1):
-            cube_u = -resolution + 2 * i
-            u = cube_u / float(resolution)
-            coords = [0, 0, 0]
-            coords[fixed_axis] = sign * resolution
-            coords[u_axis] = cube_u
-            coords[v_axis] = cube_v
-            key = tuple(coords)
-            vertex_id = global_lookup.get(key)
-            if vertex_id is None:
-                vertex_id = len(global_lookup)
-                global_lookup[key] = vertex_id
-                cube = [0.0, 0.0, 0.0]
-                cube[fixed_axis] = float(sign)
-                cube[u_axis] = u
-                cube[v_axis] = v
-                canonical_positions[vertex_id] = Vector(cube).normalized() * radius
-
-            _, _, _, _, _, origin, u_basis, v_basis = FACE_DEFS[face_index]
-            net = Vector(origin) + Vector(u_basis) * u + Vector(v_basis) * v
-            net_key = (vertex_id, int(round(net.x * resolution)), int(round(net.y * resolution)))
-            chart_face = chart_owner.setdefault(net_key, face_index)
-            vertices.append((net.x * radius, net.y * radius, 0.0))
-            vertex_ids.append(vertex_id)
-            base_positions.append(tuple(canonical_positions[vertex_id]))
-            chart_faces.append(chart_face)
-            row.append(len(vertices) - 1)
-        grid.append(row)
-
-    for j in range(resolution):
-        for i in range(resolution):
-            a, b = grid[j][i], grid[j][i + 1]
-            c, d = grid[j + 1][i + 1], grid[j + 1][i]
-            faces.append((a, b, c, d))
-
-    mesh = bpy.data.meshes.new(f"SW_{face_name}_FlatMesh")
-    mesh.from_pydata(vertices, [], faces)
-    mesh.update()
-    _orient_mesh(mesh, inward_normals, spherical=False)
-    _write_mesh_attributes(mesh, vertex_ids, base_positions, chart_faces=chart_faces)
-
-    base_flat = _new_point_attribute(mesh, BASE_FLAT_POSITION_ATTRIBUTE, "FLOAT_VECTOR")
-    frame_x = _new_point_attribute(mesh, FRAME_X_ATTRIBUTE, "FLOAT_VECTOR")
-    frame_y = _new_point_attribute(mesh, FRAME_Y_ATTRIBUTE, "FLOAT_VECTOR")
-    frame_n = _new_point_attribute(mesh, FRAME_N_ATTRIBUTE, "FLOAT_VECTOR")
-    for index, flat_position in enumerate(vertices):
-        base_flat.data[index].vector = flat_position
-        fx, fy, fn = _make_chart_frame(canonical_positions[vertex_ids[index]], chart_faces[index], radius)
-        frame_x.data[index].vector = fx
-        frame_y.data[index].vector = fy
-        frame_n.data[index].vector = fn
-    mesh["sw_mapping_frame_v1"] = True
-
-    obj = bpy.data.objects.new(f"SW_Region_{face_name}", mesh)
-    collection.objects.link(obj)
-    obj.parent = root
-    obj[ROLE_KEY] = "flat_region"
-    obj[FACE_KEY] = face_index
-    obj["sw_region_name"] = face_name
-    obj.lock_location = (True, True, True)
-    obj.lock_rotation = (True, True, True)
-    obj.lock_scale = (True, True, True)
-    return obj
-
-
-def _set_planet_visibility(root, mode):
-    flat_visible = mode == "FLAT"
-    for region in get_flat_regions(root):
-        _set_hidden(region, not flat_visible)
-    preview = get_sphere_preview(root)
-    if preview is not None:
-        _set_hidden(preview, flat_visible)
-    root["sw_mode"] = mode
-
-
-# -----------------------------------------------------------------------------
-# SETTINGS AND OPERATORS
-# -----------------------------------------------------------------------------
-
-class SWPB_Settings(bpy.types.PropertyGroup):
-    radius: FloatProperty(name="Planet Radius", default=1000.0, min=0.1, max=1000000.0, precision=2)
-    resolution: IntProperty(name="Segments Per Side", default=128, min=2, max=256)
-    inward_normals: BoolProperty(name="Inward Normals", default=True)
-
-
-class SWPB_OT_CreatePlanet(bpy.types.Operator):
-    bl_idname = "swpb.create_planet"
-    bl_label = "Create SphereWorld"
-    bl_description = "Create one editable planet with six synchronized flat regions"
+class SWP_OT_CreatePlanet(bpy.types.Operator):
+    bl_idname = "swp.create_planet"
+    bl_label = "Create SphereWorld Planet"
+    bl_description = "Create a world root and editable inward-facing icosphere mesh"
     bl_options = {"REGISTER", "UNDO"}
 
     @classmethod
     def poll(cls, context):
-        return context.scene is not None and context.mode == "OBJECT"
+        return context.mode == "OBJECT" and find_world_root(context) is None
 
     def execute(self, context):
-        settings = get_settings(context)
-        radius = float(settings.radius)
-        resolution = int(settings.resolution)
-        inward_normals = bool(settings.inward_normals)
-        if radius <= 0.0:
-            self.report({"ERROR"}, "Planet radius must be greater than zero")
-            return {"CANCELLED"}
-
-        collection = bpy.data.collections.new("SphereWorld_Planet")
+        create = context.scene.swp_create_settings
+        collection = bpy.data.collections.new("SphereWorld")
         context.scene.collection.children.link(collection)
         root = bpy.data.objects.new("SphereWorld", None)
         collection.objects.link(root)
         root.empty_display_type = "SPHERE"
-        root.empty_display_size = max(radius * 0.025, 1.0)
+        root.empty_display_size = max(float(create.planet_radius) * 0.025, 1.0)
         root.show_name = True
-        root[ROOT_FLAG] = True
-        root["sw_radius"] = radius
-        root["sw_resolution"] = resolution
-        root["sw_inward_normals"] = inward_normals
-        root["sw_mode"] = "FLAT"
-        root["sw_status"] = "Flat Net created. Full 3D sculpt offsets and RGBA material masks are synchronized automatically."
-
-        global_lookup, canonical_positions, chart_owner = {}, {}, {}
-        created_objects = [root]
+        root[WORLD_ROOT_FLAG] = True
+        root.location = context.scene.cursor.location.copy() if create.use_cursor_location else (0.0, 0.0, 0.0)
         try:
-            for face_index in range(6):
-                region = _create_region_object(
-                    collection, root, face_index, radius, resolution,
-                    inward_normals, global_lookup, canonical_positions, chart_owner,
-                )
-                created_objects.append(region)
-            expected_vertices = 6 * resolution * resolution + 2
-            if len(global_lookup) != expected_vertices:
-                raise RuntimeError(f"Topology check failed: expected {expected_vertices} unique vertices, got {len(global_lookup)}")
+            _initialize_world_settings(root)
+            obj = _create_base_planet_mesh(context, root, create)
+            _get_or_create_biome_matrix(root, get_world_settings(root))
+            _sync_biome_metadata(root)
         except Exception as exc:
-            for obj in reversed(created_objects):
-                if obj.name in bpy.data.objects:
-                    bpy.data.objects.remove(obj, do_unlink=True)
+            for item in list(collection.objects):
+                bpy.data.objects.remove(item, do_unlink=True)
             if collection.name in bpy.data.collections:
                 bpy.data.collections.remove(collection)
-            self.report({"ERROR"}, f"Planet creation failed: {exc}")
+            self.report({"ERROR"}, f"Could not create planet: {exc}")
             return {"CANCELLED"}
-
-        _set_planet_visibility(root, "FLAT")
-        _select_object(context, get_flat_regions(root)[0])
-        self.report({"INFO"}, f"Created six regions: {len(global_lookup):,} unique vertices, {6 * resolution * resolution:,} quads")
+        _select_only(context, [obj], obj)
+        _enable_vertex_color_view(context)
+        self.report({"INFO"}, f"Created editable planet: {len(obj.data.vertices):,} vertices, {len(obj.data.polygons):,} polygons")
         return {"FINISHED"}
 
 
-class SWPB_OT_ShowSphere(bpy.types.Operator):
-    bl_idname = "swpb.show_sphere"
-    bl_label = "Show Sphere"
-    bl_description = "Fold the flat cube net into one welded spherical mesh"
+class SWP_OT_AddBasePlanetMesh(bpy.types.Operator):
+    bl_idname = "swp.add_base_planet_mesh"
+    bl_label = "Create Base Planet Mesh"
     bl_options = {"REGISTER", "UNDO"}
 
     @classmethod
     def poll(cls, context):
-        return find_planet_root(context) is not None
+        root = find_world_root(context)
+        return context.mode == "OBJECT" and root is not None and not get_world_mesh_objects(root)
 
     def execute(self, context):
-        root = find_planet_root(context)
-        active = context.active_object
-        if context.mode in SCULPT_MODES and active is not None:
-            _auto_commit_object(active)
-        if not _ensure_object_mode(context):
-            self.report({"ERROR"}, "Could not leave the current mode")
-            return {"CANCELLED"}
+        root = find_world_root(context)
         try:
-            preview = get_sphere_preview(root)
-            if preview is not None and active == preview:
-                commit_sphere_sculpt_to_flat(root)
-            sync_flat_regions(root)
-            new_mesh = build_sphere_mesh(root)
-            if preview is None:
-                preview = bpy.data.objects.new("SphereWorld_Sphere", new_mesh)
-                root.users_collection[0].objects.link(preview)
-                preview.parent = root
-                preview[ROLE_KEY] = "sphere_preview"
-                preview.lock_location = (True, True, True)
-                preview.lock_rotation = (True, True, True)
-                preview.lock_scale = (True, True, True)
+            _initialize_world_settings(root)
+            obj = _create_base_planet_mesh(context, root, context.scene.swp_create_settings)
+            _get_or_create_biome_matrix(root, get_world_settings(root))
+        except Exception as exc:
+            self.report({"ERROR"}, f"Could not create base mesh: {exc}")
+            return {"CANCELLED"}
+        _select_only(context, [obj], obj)
+        _enable_vertex_color_view(context)
+        return {"FINISHED"}
+
+
+class SWP_OT_CreateWorld(bpy.types.Operator):
+    bl_idname = "swp.create_world"
+    bl_label = "Create World from Selection"
+    bl_description = "Create a SphereWorld root and parent selected meshes without changing their world transforms"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        return context.mode == "OBJECT" and bool(_get_selected_meshes(context)) and find_world_root(context) is None
+
+    def execute(self, context):
+        meshes = _get_selected_meshes(context)
+        collection = bpy.data.collections.new("SphereWorld")
+        context.scene.collection.children.link(collection)
+        root = bpy.data.objects.new("SphereWorld", None)
+        collection.objects.link(root)
+        root.empty_display_type = "SPHERE"
+        root.empty_display_size = 25.0
+        root.show_name = True
+        root[WORLD_ROOT_FLAG] = True
+        try:
+            legacy_meshes = []
+            for obj in meshes:
+                had_biome_uv = obj.data.uv_layers.get(BIOME_UV_NAME) is not None
+                mesh_version = int(obj.data.get("swp_palette_encoding_version", 1))
+                if had_biome_uv and mesh_version < PALETTE_ENCODING_VERSION:
+                    legacy_meshes.append(obj)
+            _initialize_world_settings(
+                root,
+                encoding_version=1 if legacy_meshes else PALETTE_ENCODING_VERSION,
+            )
+            for obj in meshes:
+                _preserve_world_parent(obj, root)
+                _ensure_mesh_world_data(obj.data, get_world_settings(root))
+                if obj not in legacy_meshes:
+                    obj.data["swp_palette_encoding_version"] = PALETTE_ENCODING_VERSION
+            _migrate_legacy_biome_uv(root, get_world_settings(root))
+            for obj in meshes:
+                _refresh_biome_preview_for_mesh(obj.data, get_world_settings(root))
+            _get_or_create_biome_matrix(root, get_world_settings(root))
+        except Exception as exc:
+            self.report({"ERROR"}, f"Could not create world: {exc}")
+            return {"CANCELLED"}
+        self.report({"INFO"}, f"Created SphereWorld containing {len(meshes)} mesh(es)")
+        return {"FINISHED"}
+
+
+class SWP_OT_AddSelectedMeshes(bpy.types.Operator):
+    bl_idname = "swp.add_selected_meshes"
+    bl_label = "Add Selected Meshes"
+    bl_description = "Add selected meshes to the active SphereWorld without changing their world transforms"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        root = find_world_root(context)
+        return context.mode == "OBJECT" and root is not None and any(
+            obj.type == "MESH" and find_world_root_from_object(obj) != root for obj in context.selected_objects
+        )
+
+    def execute(self, context):
+        root = find_world_root(context)
+        settings = get_world_settings(root)
+        _migrate_legacy_biome_uv(root, settings)
+        added = []
+        for obj in _get_selected_meshes(context):
+            if find_world_root_from_object(obj) == root:
+                continue
+            old_mesh_encoding = int(obj.data.get("swp_palette_encoding_version", 1))
+            has_biome_uv = obj.data.uv_layers.get(BIOME_UV_NAME) is not None
+            _preserve_world_parent(obj, root)
+            _ensure_mesh_world_data(obj.data, settings)
+            # External meshes may carry the old 1D mapping. New/no-UV meshes
+            # are initialized directly in the current matrix format.
+            if has_biome_uv and old_mesh_encoding < PALETTE_ENCODING_VERSION:
+                _migrate_single_mesh_legacy_uv(obj.data, settings)
             else:
-                old_mesh = preview.data
-                preview.data = new_mesh
-                if old_mesh.users == 0:
-                    bpy.data.meshes.remove(old_mesh)
-            _set_planet_visibility(root, "SPHERE")
-            _select_object(context, preview)
-            root["sw_status"] = "Sphere preview rebuilt from shared vertex data."
-        except Exception as exc:
-            self.report({"ERROR"}, f"Could not fold planet: {exc}")
-            root["sw_status"] = f"Fold failed: {exc}"
-            return {"CANCELLED"}
-        self.report({"INFO"}, "Sphere view ready. Sculpt and mask changes commit automatically on exit.")
+                obj.data["swp_palette_encoding_version"] = PALETTE_ENCODING_VERSION
+            _refresh_biome_preview_for_mesh(obj.data, settings)
+            added.append(obj)
+        self.report({"INFO"}, f"Added {len(added)} mesh(es) to {root.name}")
         return {"FINISHED"}
 
 
-class SWPB_OT_ShowFlat(bpy.types.Operator):
-    bl_idname = "swpb.show_flat"
-    bl_label = "Show Flat Net"
-    bl_description = "Unfold the sphere back into six editable regions"
+class SWP_OT_AnalyzeWorld(bpy.types.Operator):
+    bl_idname = "swp.analyze_world"
+    bl_label = "Analyze World Geometry"
     bl_options = {"REGISTER", "UNDO"}
 
     @classmethod
     def poll(cls, context):
-        return find_planet_root(context) is not None
+        return context.mode == "OBJECT" and find_world_root(context) is not None
 
     def execute(self, context):
-        root = find_planet_root(context)
-        active = context.active_object
-        if context.mode in SCULPT_MODES and active is not None:
-            _auto_commit_object(active)
-        if not _ensure_object_mode(context):
-            self.report({"ERROR"}, "Could not leave the current mode")
-            return {"CANCELLED"}
         try:
-            if get_sphere_preview(root) is not None:
-                commit_sphere_sculpt_to_flat(root)
-            _set_planet_visibility(root, "FLAT")
-            regions = get_flat_regions(root)
-            if not regions:
-                raise RuntimeError("No flat regions found")
-            _select_object(context, regions[0])
-            root["sw_status"] = "Flat Net restored from canonical 3D positions and packed RGBA masks."
-        except Exception as exc:
-            self.report({"ERROR"}, f"Could not unfold planet: {exc}")
-            root["sw_status"] = f"Unfold failed: {exc}"
-            return {"CANCELLED"}
-        self.report({"INFO"}, "Flat Net ready. Full 3D offsets and mask channels were preserved.")
-        return {"FINISHED"}
-
-
-class SWPB_OT_SyncSeams(bpy.types.Operator):
-    bl_idname = "swpb.sync_seams"
-    bl_label = "Sync Regions"
-    bl_description = "Synchronize shared vertex positions and material masks between regions"
-    bl_options = {"REGISTER", "UNDO"}
-
-    @classmethod
-    def poll(cls, context):
-        return find_planet_root(context) is not None
-
-    def execute(self, context):
-        root = find_planet_root(context)
-        active = context.active_object
-        if context.mode in SCULPT_MODES and active is not None:
-            _auto_commit_object(active)
-        if not _ensure_object_mode(context):
-            self.report({"ERROR"}, "Could not leave the current mode")
-            return {"CANCELLED"}
-        try:
-            changed = (commit_sphere_sculpt_to_flat(root)
-                       if active is not None and active.get(ROLE_KEY) == "sphere_preview"
-                       else sync_flat_regions(root))
+            result = analyze_world_geometry(context, find_world_root(context))
         except Exception as exc:
             self.report({"ERROR"}, str(exc))
-            root["sw_status"] = f"Sync failed: {exc}"
             return {"CANCELLED"}
-        self.report({"INFO"}, f"Regions synchronized. Updated points: {changed}.")
+        self.report({"INFO"}, f"Surface area: {_format_area(result['area_m2'])}; {result['triangles']:,} triangles")
         return {"FINISHED"}
 
 
-class SWPB_OT_ActivateMask(bpy.types.Operator):
-    bl_idname = "swpb.activate_mask"
-    bl_label = "Paint Mask Channel"
-    bl_description = "Start single-channel Vertex Paint; merge back into the shared RGBA color on exit"
+class SWP_OT_ShowAnalysisReport(bpy.types.Operator):
+    bl_idname = "swp.show_analysis_report"
+    bl_label = "Write Full Analysis Report"
+    bl_description = "Write the latest analysis report into a Blender Text datablock"
+
+    @classmethod
+    def poll(cls, context):
+        root = find_world_root(context)
+        return root is not None and bool(root.get("swp_analysis_report", ""))
+
+    def execute(self, context):
+        root = find_world_root(context)
+        text_name = f"{root.name}_Geometry_Analysis.txt"
+        block = bpy.data.texts.get(text_name) or bpy.data.texts.new(text_name)
+        block.clear()
+        block.write(str(root.get("swp_analysis_report", "No report available.")))
+        self.report({"INFO"}, f"Report written to Text datablock: {text_name}")
+        return {"FINISHED"}
+
+
+# -----------------------------------------------------------------------------
+# BIOME OPERATORS
+# -----------------------------------------------------------------------------
+
+
+class SWP_OT_AddBiome(bpy.types.Operator):
+    bl_idname = "swp.add_biome"
+    bl_label = "Add Biome"
+    bl_description = "Add a biome to the 8 x 8 transition matrix"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        root = find_world_root(context)
+        settings = get_world_settings(root)
+        return context.mode == "OBJECT" and root is not None and settings is not None and len(settings.biomes) < BIOME_LIMIT
+
+    def execute(self, context):
+        root = find_world_root(context)
+        settings = get_world_settings(root)
+        _migrate_legacy_biome_uv(root, settings)
+        index = len(settings.biomes)
+        item = settings.biomes.add()
+        item.name = f"Biome {index + 1:02d}"
+        item.color = DEFAULT_EXTRA_BIOME_COLORS[index - len(DEFAULT_BIOMES)] if index >= len(DEFAULT_BIOMES) else DEFAULT_BIOMES[index][1]
+        settings.active_biome_index = index
+        settings.transition_target_index = max(0, index - 1)
+        _sync_biome_metadata(root, mark_palette_dirty=True)
+        try:
+            _get_or_create_biome_matrix(root, settings)
+        except Exception as exc:
+            self.report({"ERROR"}, f"Could not regenerate palette: {exc}")
+            return {"CANCELLED"}
+        return {"FINISHED"}
+
+
+def _remap_biome_uvs_after_removal(root, settings, removed_index, old_biome_count):
+    steps = _palette_steps(settings)
+    for obj in get_world_mesh_objects(root):
+        uv = obj.data.uv_layers.get(BIOME_UV_NAME)
+        if uv is None:
+            continue
+        for item in uv.data:
+            source, target, blend = _decode_biome_uv(item.uv, steps)
+            if source >= old_biome_count:
+                source = old_biome_count - 1
+            if target >= old_biome_count:
+                target = source
+            if source == removed_index:
+                source = min(removed_index, len(settings.biomes) - 1)
+            elif source > removed_index:
+                source -= 1
+            if target == removed_index:
+                target = source
+            elif target > removed_index:
+                target -= 1
+            item.uv = _encode_biome_uv(source, target, blend, steps)
+        _refresh_biome_preview_for_mesh(obj.data, settings)
+
+
+class SWP_OT_RemoveBiome(bpy.types.Operator):
+    bl_idname = "swp.remove_biome"
+    bl_label = "Remove Biome"
+    bl_description = "Remove active biome and remap existing face UV assignments"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        root = find_world_root(context)
+        settings = get_world_settings(root)
+        return context.mode == "OBJECT" and settings is not None and len(settings.biomes) > 1
+
+    def execute(self, context):
+        root = find_world_root(context)
+        settings = get_world_settings(root)
+        _migrate_legacy_biome_uv(root, settings)
+        old_count = len(settings.biomes)
+        removed = max(0, min(settings.active_biome_index, old_count - 1))
+        settings.biomes.remove(removed)
+        _remap_biome_uvs_after_removal(root, settings, removed, old_count)
+        settings.active_biome_index = max(0, min(removed, len(settings.biomes) - 1))
+        settings.transition_target_index = max(0, min(settings.transition_target_index, len(settings.biomes) - 1))
+        _sync_biome_metadata(root, mark_palette_dirty=True)
+        _get_or_create_biome_matrix(root, settings)
+        self.report({"WARNING"}, "Biome removed. Existing references were remapped to the remaining biomes.")
+        return {"FINISHED"}
+
+
+class SWP_OT_GenerateBiomeMatrix(bpy.types.Operator):
+    bl_idname = "swp.generate_biome_matrix"
+    bl_label = "Generate 8 x 8 Biome Matrix"
+    bl_description = "Generate a square matrix containing all ordered biome-to-biome gradients"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        return context.mode == "OBJECT" and find_world_root(context) is not None
+
+    def execute(self, context):
+        root = find_world_root(context)
+        settings = get_world_settings(root)
+        try:
+            _migrate_legacy_biome_uv(root, settings)
+            _sync_biome_metadata(root)
+            image = _get_or_create_biome_matrix(root, settings)
+            count = _refresh_world_biome_preview(root, settings)
+        except Exception as exc:
+            self.report({"ERROR"}, f"Could not generate matrix: {exc}")
+            return {"CANCELLED"}
+        self.report({"INFO"}, f"Generated {image.name}: {image.size[0]} x {image.size[1]}; refreshed {count} mesh(es)")
+        _enable_vertex_color_view(context)
+        return {"FINISHED"}
+
+
+class SWP_OT_LoadReferencePalette(bpy.types.Operator):
+    bl_idname = "swp.load_reference_palette"
+    bl_label = "Load Reference Palette Image"
+    bl_description = "Load an image as a visual reference for choosing biome colours"
+    bl_options = {"REGISTER", "UNDO"}
+
+    filepath: StringProperty(subtype="FILE_PATH")
+    filter_glob: StringProperty(default="*.png;*.jpg;*.jpeg;*.tif;*.tiff;*.exr;*.bmp", options={"HIDDEN"})
+
+    @classmethod
+    def poll(cls, context):
+        return find_world_root(context) is not None
+
+    def invoke(self, context, event):
+        context.window_manager.fileselect_add(self)
+        return {"RUNNING_MODAL"}
+
+    def execute(self, context):
+        root = find_world_root(context)
+        try:
+            image = bpy.data.images.load(self.filepath, check_existing=True)
+        except Exception as exc:
+            self.report({"ERROR"}, f"Could not load palette reference: {exc}")
+            return {"CANCELLED"}
+        get_world_settings(root).reference_palette_image = image
+        self.report({"INFO"}, f"Loaded reference image: {image.name}. Use it to pick biome colours.")
+        return {"FINISHED"}
+
+
+class SWP_OT_SampleBiomeColor(bpy.types.Operator):
+    bl_idname = "swp.sample_biome_color"
+    bl_label = "Sample Reference Colour"
+    bl_description = "Sample the reference image at the specified normalized UV and apply it to the active biome"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        root = find_world_root(context)
+        settings = get_world_settings(root)
+        return settings is not None and settings.reference_palette_image is not None and bool(settings.biomes)
+
+    def execute(self, context):
+        root = find_world_root(context)
+        settings = get_world_settings(root)
+        image = settings.reference_palette_image
+        width, height = image.size[:]
+        if width < 1 or height < 1:
+            self.report({"ERROR"}, "Reference image is empty")
+            return {"CANCELLED"}
+        x = max(0, min(width - 1, int(_clamp(settings.sample_u) * (width - 1))))
+        y = max(0, min(height - 1, int(_clamp(settings.sample_v) * (height - 1))))
+        offset = (y * width + x) * 4
+        pixels = image.pixels
+        color = tuple(float(pixels[offset + i]) for i in range(4))
+        index = max(0, min(settings.active_biome_index, len(settings.biomes) - 1))
+        settings.biomes[index].color = color
+        _sync_biome_metadata(root, mark_palette_dirty=True)
+        self.report({"INFO"}, f"Sampled colour from {image.name} at ({x}, {y})")
+        return {"FINISHED"}
+
+
+class SWP_OT_AssignBiome(bpy.types.Operator):
+    bl_idname = "swp.assign_biome"
+    bl_label = "Assign Active Biome"
+    bl_description = "Assign the active biome to selected faces in Edit Mode or all faces in Object Mode"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        obj = context.active_object
+        return obj is not None and obj.type == "MESH" and find_world_root_from_object(obj) is not None and context.mode in {"OBJECT", "EDIT_MESH"}
+
+    def execute(self, context):
+        obj = context.active_object
+        root = find_world_root_from_object(obj)
+        settings = get_world_settings(root)
+        try:
+            if context.mode == "EDIT_MESH":
+                _migrate_active_edit_mesh_legacy_uv(obj, settings)
+            else:
+                _migrate_legacy_biome_uv(root, settings)
+            source = max(0, min(settings.active_biome_index, len(settings.biomes) - 1))
+            uv_value = _encode_biome_uv(source, source, 0.0, _palette_steps(settings))
+            color = _biome_color(settings, source)
+
+            def edit(bm):
+                uv_layer = _ensure_bmesh_uv(bm, BIOME_UV_NAME)
+                color_layer = _ensure_bmesh_float_color(bm, BIOME_PREVIEW_ATTRIBUTE)
+                faces = [face for face in bm.faces if face.select] if context.mode == "EDIT_MESH" else list(bm.faces)
+                if not faces:
+                    return 0
+                for face in faces:
+                    for loop in face.loops:
+                        loop[uv_layer].uv = uv_value
+                        loop[color_layer] = color
+                return len(faces)
+
+            count = _apply_bmesh_edit(obj, context, edit)
+            if count == 0:
+                self.report({"WARNING"}, "No faces selected")
+                return {"CANCELLED"}
+            _set_active_color_attribute(obj.data, BIOME_PREVIEW_ATTRIBUTE)
+            _set_active_uv_layer(obj.data, BIOME_UV_NAME)
+            _sync_biome_metadata(root)
+            _enable_vertex_color_view(context)
+        except Exception as exc:
+            self.report({"ERROR"}, f"Could not assign biome: {exc}")
+            return {"CANCELLED"}
+        self.report({"INFO"}, f"Assigned {settings.biomes[source].name} to {count} face(s)")
+        return {"FINISHED"}
+
+
+class SWP_OT_AssignBiomeTransition(bpy.types.Operator):
+    bl_idname = "swp.assign_biome_transition"
+    bl_label = "Gradient Active to Target"
+    bl_description = "Apply an active-to-target biome gradient over selected faces along a world axis"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        obj = context.active_object
+        return obj is not None and obj.type == "MESH" and context.mode == "EDIT_MESH" and find_world_root_from_object(obj) is not None
+
+    def execute(self, context):
+        obj = context.active_object
+        root = find_world_root_from_object(obj)
+        settings = get_world_settings(root)
+        source = max(0, min(settings.active_biome_index, len(settings.biomes) - 1))
+        target = max(0, min(settings.transition_target_index, len(settings.biomes) - 1))
+        if source == target:
+            self.report({"ERROR"}, "Choose a different target biome")
+            return {"CANCELLED"}
+        axis_index = {"X": 0, "Y": 1, "Z": 2}[settings.transition_axis]
+        steps = _palette_steps(settings)
+        try:
+            if context.mode == "EDIT_MESH":
+                _migrate_active_edit_mesh_legacy_uv(obj, settings)
+            else:
+                _migrate_legacy_biome_uv(root, settings)
+
+            def edit(bm):
+                uv_layer = _ensure_bmesh_uv(bm, BIOME_UV_NAME)
+                color_layer = _ensure_bmesh_float_color(bm, BIOME_PREVIEW_ATTRIBUTE)
+                faces = [face for face in bm.faces if face.select]
+                if not faces:
+                    return 0
+                selected_loops = [loop for face in faces for loop in face.loops]
+                coords = [obj.matrix_world @ loop.vert.co for loop in selected_loops]
+                lo = min(point[axis_index] for point in coords)
+                hi = max(point[axis_index] for point in coords)
+                span = hi - lo
+                for loop, point in zip(selected_loops, coords):
+                    blend = 0.5 if span <= 1.0e-8 else _clamp((point[axis_index] - lo) / span)
+                    uv = _encode_biome_uv(source, target, blend, steps)
+                    loop[uv_layer].uv = uv
+                    loop[color_layer] = _mix_colors(_biome_color(settings, source), _biome_color(settings, target), blend)
+                return len(faces)
+
+            count = _apply_bmesh_edit(obj, context, edit)
+            if count == 0:
+                self.report({"WARNING"}, "No faces selected")
+                return {"CANCELLED"}
+            _set_active_color_attribute(obj.data, BIOME_PREVIEW_ATTRIBUTE)
+            _set_active_uv_layer(obj.data, BIOME_UV_NAME)
+            _sync_biome_metadata(root)
+            _enable_vertex_color_view(context)
+        except Exception as exc:
+            self.report({"ERROR"}, f"Could not apply biome gradient: {exc}")
+            return {"CANCELLED"}
+        self.report({"INFO"}, f"Applied {settings.biomes[source].name} → {settings.biomes[target].name} on {count} face(s)")
+        return {"FINISHED"}
+
+
+class SWP_OT_RefreshBiomePreview(bpy.types.Operator):
+    bl_idname = "swp.refresh_biome_preview"
+    bl_label = "Refresh Biome Preview"
+    bl_description = "Recalculate mesh colour attributes from biome UVs and current biome colours"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        return context.mode == "OBJECT" and find_world_root(context) is not None
+
+    def execute(self, context):
+        root = find_world_root(context)
+        settings = get_world_settings(root)
+        try:
+            _migrate_legacy_biome_uv(root, settings)
+            _sync_biome_metadata(root)
+            image = _get_or_create_biome_matrix(root, settings)
+            count = _refresh_world_biome_preview(root, settings)
+        except Exception as exc:
+            self.report({"ERROR"}, f"Could not refresh biome preview: {exc}")
+            return {"CANCELLED"}
+        _enable_vertex_color_view(context)
+        self.report({"INFO"}, f"Biome preview updated on {count} mesh(es); palette is {image.size[0]} x {image.size[1]}")
+        return {"FINISHED"}
+
+
+class SWP_OT_SelectBiomeFaces(bpy.types.Operator):
+    bl_idname = "swp.select_biome_faces"
+    bl_label = "Select Faces of Active Biome"
+    bl_description = "Select faces whose UV data describes the active biome without a transition"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        obj = context.active_object
+        return obj is not None and obj.type == "MESH" and context.mode == "EDIT_MESH" and find_world_root_from_object(obj) is not None
+
+    def execute(self, context):
+        obj = context.active_object
+        root = find_world_root_from_object(obj)
+        settings = get_world_settings(root)
+        try:
+            _migrate_active_edit_mesh_legacy_uv(obj, settings)
+        except Exception as exc:
+            self.report({"ERROR"}, f"Could not upgrade biome data: {exc}")
+            return {"CANCELLED"}
+        target_biome = max(0, min(settings.active_biome_index, len(settings.biomes) - 1))
+        steps = _palette_steps(settings)
+
+        def edit(bm):
+            uv_layer = bm.loops.layers.uv.get(BIOME_UV_NAME)
+            if uv_layer is None:
+                return 0
+            count = 0
+            for face in bm.faces:
+                decoded = [_decode_biome_uv(loop[uv_layer].uv, steps) for loop in face.loops]
+                pure = all(src == target_biome and dst == target_biome for src, dst, blend in decoded)
+                if pure:
+                    face.select_set(True)
+                    count += 1
+                else:
+                    face.select_set(False)
+            bm.select_flush_mode()
+            return count
+
+        count = _apply_bmesh_edit(obj, context, edit)
+        self.report({"INFO"}, f"Selected {count} face(s) assigned to {settings.biomes[target_biome].name}")
+        return {"FINISHED"}
+
+
+# -----------------------------------------------------------------------------
+# SURFACE DATA OPERATORS
+# -----------------------------------------------------------------------------
+
+
+class SWP_OT_AssignSurfaceID(bpy.types.Operator):
+    bl_idname = "swp.assign_surface_id"
+    bl_label = "Assign Surface ID"
+    bl_description = "Assign the selected semantic surface slot to selected faces or the whole mesh"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        obj = context.active_object
+        return obj is not None and obj.type == "MESH" and find_world_root_from_object(obj) is not None and context.mode in {"OBJECT", "EDIT_MESH"}
+
+    def execute(self, context):
+        obj = context.active_object
+        settings = get_world_settings(find_world_root_from_object(obj))
+        value = int(settings.surface_slot)
+
+        def edit(bm):
+            layer = _ensure_bmesh_face_int(bm, SURFACE_ID_ATTRIBUTE)
+            preview_layer = _ensure_bmesh_float_color(bm, SURFACE_ID_PREVIEW_ATTRIBUTE)
+            preview_color = SURFACE_ID_PREVIEW_COLORS[max(0, min(len(SURFACE_ID_PREVIEW_COLORS) - 1, value))]
+            faces = [face for face in bm.faces if face.select] if context.mode == "EDIT_MESH" else list(bm.faces)
+            for face in faces:
+                face[layer] = value
+                for loop in face.loops:
+                    loop[preview_layer] = preview_color
+            return len(faces)
+
+        try:
+            count = _apply_bmesh_edit(obj, context, edit)
+            _set_active_color_attribute(obj.data, SURFACE_ID_PREVIEW_ATTRIBUTE)
+            _enable_vertex_color_view(context)
+        except Exception as exc:
+            self.report({"ERROR"}, f"Could not assign surface ID: {exc}")
+            return {"CANCELLED"}
+        self.report({"INFO"}, f"Assigned Surface ID {value} to {count} face(s)")
+        return {"FINISHED"}
+
+
+class SWP_OT_ApplySurfaceTint(bpy.types.Operator):
+    bl_idname = "swp.apply_surface_tint"
+    bl_label = "Apply Tint"
+    bl_description = "Apply the selected tint colour to selected face corners or the whole mesh"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        obj = context.active_object
+        return obj is not None and obj.type == "MESH" and find_world_root_from_object(obj) is not None and context.mode in {"OBJECT", "EDIT_MESH"}
+
+    def execute(self, context):
+        obj = context.active_object
+        settings = get_world_settings(find_world_root_from_object(obj))
+        color = tuple(float(v) for v in settings.surface_tint)
+
+        def edit(bm):
+            layer = _ensure_bmesh_float_color(bm, SURFACE_TINT_ATTRIBUTE)
+            faces = [face for face in bm.faces if face.select] if context.mode == "EDIT_MESH" else list(bm.faces)
+            for face in faces:
+                for loop in face.loops:
+                    loop[layer] = color
+            return len(faces)
+
+        try:
+            count = _apply_bmesh_edit(obj, context, edit)
+            _set_active_color_attribute(obj.data, SURFACE_TINT_ATTRIBUTE)
+            _enable_vertex_color_view(context)
+        except Exception as exc:
+            self.report({"ERROR"}, f"Could not apply tint: {exc}")
+            return {"CANCELLED"}
+        self.report({"INFO"}, f"Applied tint to {count} face(s)")
+        return {"FINISHED"}
+
+
+class SWP_OT_ShowColorAttribute(bpy.types.Operator):
+    bl_idname = "swp.show_color_attribute"
+    bl_label = "Show Colour Attribute"
+    bl_description = "Make a SphereWorld colour attribute active in the solid viewport"
+    bl_options = {"REGISTER", "UNDO"}
+
+    attribute_name: StringProperty(default=BIOME_PREVIEW_ATTRIBUTE)
+
+    @classmethod
+    def poll(cls, context):
+        obj = context.active_object
+        return obj is not None and obj.type == "MESH" and find_world_root_from_object(obj) is not None
+
+    def execute(self, context):
+        obj = context.active_object
+        root = find_world_root_from_object(obj)
+        settings = get_world_settings(root)
+        name = self.attribute_name
+        try:
+            if name == BIOME_PREVIEW_ATTRIBUTE:
+                if context.mode == "OBJECT":
+                    if int(root.get("swp_palette_encoding_version", 1)) < PALETTE_ENCODING_VERSION:
+                        _migrate_legacy_biome_uv(root, settings)
+                    _refresh_biome_preview_for_mesh(obj.data, settings)
+                elif obj.data.color_attributes.get(name) is None:
+                    raise RuntimeError("Refresh the biome preview in Object Mode first")
+            elif name == SURFACE_ID_PREVIEW_ATTRIBUTE:
+                if context.mode == "OBJECT":
+                    _refresh_surface_id_preview(obj.data)
+                elif obj.data.color_attributes.get(name) is None:
+                    raise RuntimeError("Surface ID preview is missing; switch to Object Mode and refresh it")
+            elif name == SURFACE_TINT_ATTRIBUTE:
+                _ensure_mesh_color_attribute(obj.data, name, "CORNER", (1.0, 1.0, 1.0, 1.0))
+            elif name == SURFACE_MASK_ATTRIBUTE:
+                _ensure_surface_mask(obj.data)
+            else:
+                raise RuntimeError(f"Unsupported preview attribute: {name}")
+            _set_active_color_attribute(obj.data, name)
+            _enable_vertex_color_view(context)
+        except Exception as exc:
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+        self.report({"INFO"}, f"Viewport now displays {name}")
+        return {"FINISHED"}
+
+
+class SWP_OT_PaintSurfaceMask(bpy.types.Operator):
+    bl_idname = "swp.paint_surface_mask"
+    bl_label = "Paint Surface Mask"
+    bl_description = "Enter Vertex Paint with one RGBA mask channel shown as grayscale; channel is merged on exit"
     bl_options = {"REGISTER", "UNDO"}
 
     mask_name: StringProperty(default="grass")
 
     @classmethod
     def poll(cls, context):
-        return find_planet_root(context) is not None and context.active_object is not None and context.active_object.type == "MESH"
+        obj = context.active_object
+        return context.mode == "OBJECT" and obj is not None and obj.type == "MESH" and find_world_root_from_object(obj) is not None
 
     def execute(self, context):
         try:
@@ -1185,73 +1892,81 @@ class SWPB_OT_ActivateMask(bpy.types.Operator):
         except Exception as exc:
             self.report({"ERROR"}, str(exc))
             return {"CANCELLED"}
-        self.report({"INFO"}, f"Painting {self.mask_name}. Channel merges automatically when you leave Vertex Paint.")
+        self.report({"INFO"}, f"Painting {self.mask_name}; changes merge into {SURFACE_MASK_ATTRIBUTE} when you leave Vertex Paint")
         return {"FINISHED"}
 
 
-class SWPB_OT_PrepareExport(bpy.types.Operator):
-    bl_idname = "swpb.prepare_export"
-    bl_label = "Prepare Sphere for Godot"
-    bl_description = "Commit edits, build the welded sphere, and activate the single RGBA terrain color for glTF export"
+# -----------------------------------------------------------------------------
+# EXPORT AND COLLISION HELPERS
+# -----------------------------------------------------------------------------
+
+
+class SWP_OT_PrepareExport(bpy.types.Operator):
+    bl_idname = "swp.prepare_export"
+    bl_label = "Prepare for Godot Export"
+    bl_description = "Ensure world attributes, biome palette and metadata are ready; select world meshes for export"
     bl_options = {"REGISTER", "UNDO"}
 
     @classmethod
     def poll(cls, context):
-        return find_planet_root(context) is not None
+        return context.mode == "OBJECT" and find_world_root(context) is not None
 
     def execute(self, context):
-        root = find_planet_root(context)
-        result = bpy.ops.swpb.show_sphere()
-        if "CANCELLED" in result:
-            self.report({"ERROR"}, "Could not build the sphere preview")
+        root = find_world_root(context)
+        settings = get_world_settings(root)
+        meshes = get_world_mesh_objects(root)
+        if not meshes:
+            self.report({"ERROR"}, "World has no mesh objects")
             return {"CANCELLED"}
-        preview = get_sphere_preview(root)
-        if preview is None:
-            self.report({"ERROR"}, "Sphere preview was not created")
+        try:
+            _migrate_legacy_biome_uv(root, settings)
+            for obj in meshes:
+                _ensure_mesh_world_data(obj.data, settings)
+                _refresh_biome_preview_for_mesh(obj.data, settings)
+                _prepare_runtime_surface_uv(obj.data)
+                _set_active_uv_layer(obj.data, BIOME_UV_NAME)
+                # COLOR_0 remains the legacy RGBA material-mask channel.
+                # New biome/surface selection is carried by UV and UV2.
+                _set_active_color_attribute(obj.data, SURFACE_MASK_ATTRIBUTE)
+            _get_or_create_biome_matrix(root, settings)
+            _sync_biome_metadata(root)
+            root["swp_export_prepared"] = True
+            root["swp_export_prepare_timestamp"] = datetime.now().astimezone().isoformat(timespec="seconds")
+        except Exception as exc:
+            self.report({"ERROR"}, f"Export preparation failed: {exc}")
             return {"CANCELLED"}
-        mask_attr, _base_attr, _snow, _base_snow = _ensure_mask_attributes(preview.data)
-        proxy = preview.data.color_attributes.get(MASK_PROXY_ATTRIBUTE)
-        if proxy is not None:
-            preview.data.color_attributes.remove(proxy)
-        _set_active_color(preview.data, mask_attr)
-        _select_object(context, preview)
-        root["sw_status"] = (
-            "Ready for glTF export: the welded Sphere preview is selected and "
-            "sw_terrain_color is the active COLOR_0 source."
-        )
-        self.report({"INFO"}, "Sphere prepared. Export the selected mesh as glTF/GLB with Vertex Colors enabled.")
+        _select_only(context, meshes, meshes[0])
+        self.report({"INFO"}, f"Prepared {len(meshes)} mesh(es). Godot UV=BiomePalette, UV2=SurfaceRuntime, plus vertex colours.")
         return {"FINISHED"}
 
 
-class SWPB_OT_AddCollisionSuffix(bpy.types.Operator):
-    bl_idname = "swpb.add_collision_suffix"
-    bl_label = "Add -col"
-    bl_description = "Append -col to selected object names for collision export tagging"
+class SWP_OT_AddCollisionSuffix(bpy.types.Operator):
+    bl_idname = "swp.add_collision_suffix"
+    bl_label = "Add -col Suffix"
     bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context):
         changed = 0
-        for obj in list(context.selected_objects):
-            if obj.type == "MESH" and not obj.name.lower().endswith("-col"):
-                obj.name = f"{obj.name}-col"
+        for obj in context.selected_objects:
+            if obj.type == "MESH" and not obj.name.lower().endswith(COLLISION_SUFFIX):
+                obj.name = f"{obj.name}{COLLISION_SUFFIX}"
                 changed += 1
-        self.report({"INFO"}, f"Added -col to {changed} object(s)")
+        self.report({"INFO"}, f"Tagged {changed} mesh(es) as collision geometry")
         return {"FINISHED"}
 
 
-class SWPB_OT_RemoveCollisionSuffix(bpy.types.Operator):
-    bl_idname = "swpb.remove_collision_suffix"
-    bl_label = "Remove -col"
-    bl_description = "Remove a trailing -col collision export tag from selected object names"
+class SWP_OT_RemoveCollisionSuffix(bpy.types.Operator):
+    bl_idname = "swp.remove_collision_suffix"
+    bl_label = "Remove -col Suffix"
     bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context):
         changed = 0
-        for obj in list(context.selected_objects):
-            if obj.type == "MESH" and obj.name.lower().endswith("-col"):
-                obj.name = obj.name[:-4]
+        for obj in context.selected_objects:
+            if obj.type == "MESH" and obj.name.lower().endswith(COLLISION_SUFFIX):
+                obj.name = obj.name[:-len(COLLISION_SUFFIX)]
                 changed += 1
-        self.report({"INFO"}, f"Removed -col from {changed} object(s)")
+        self.report({"INFO"}, f"Removed collision tag from {changed} mesh(es)")
         return {"FINISHED"}
 
 
@@ -1259,101 +1974,259 @@ class SWPB_OT_RemoveCollisionSuffix(bpy.types.Operator):
 # UI
 # -----------------------------------------------------------------------------
 
-class SWPB_PT_MainPanel(bpy.types.Panel):
+
+class SWP_UL_Biomes(bpy.types.UIList):
+    bl_idname = "SWP_UL_biomes"
+
+    def draw_item(self, context, layout, data, item, icon, active_data, active_propname, index, flt_flag=0):
+        if self.layout_type in {"DEFAULT", "COMPACT"}:
+            row = layout.row(align=True)
+            row.prop(item, "color", text="")
+            row.prop(item, "name", text="", emboss=False)
+            row.label(text=f"{index + 1}/8")
+        elif self.layout_type == "GRID":
+            layout.alignment = "CENTER"
+            layout.prop(item, "color", text="")
+
+
+class SWP_PT_MainPanel(bpy.types.Panel):
     bl_label = "SphereWorld"
-    bl_idname = "SWPB_PT_main_panel"
+    bl_idname = "SWP_PT_main_panel"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
     bl_category = "SphereWorld"
 
     def draw(self, context):
         layout = self.layout
-        settings = get_settings(context)
-        root = find_planet_root(context)
+        root = find_world_root(context)
+
         if root is None:
-            box = layout.box()
-            box.label(text="Planet Settings", icon="SPHERE")
-            box.prop(settings, "radius")
-            box.prop(settings, "resolution")
-            box.prop(settings, "inward_normals")
-            box.label(text=f"Sphere quads: {6 * settings.resolution ** 2:,}")
-            box.operator("swpb.create_planet", text="Create SphereWorld", icon="ADD")
+            create = layout.box()
+            create.label(text="Create Planet Geometry", icon="MESH_ICOSPHERE")
+            scene_settings = getattr(context.scene, "swp_create_settings", None)
+            if scene_settings is not None:
+                create.prop(scene_settings, "planet_radius")
+                create.prop(scene_settings, "icosphere_subdivisions")
+                create.prop(scene_settings, "inward_normals")
+                create.prop(scene_settings, "smooth_shading")
+                create.prop(scene_settings, "use_cursor_location")
+            create.operator("swp.create_planet", text="Create SphereWorld Planet", icon="ADD")
+            create.separator()
+            create.label(text="Existing Geometry")
+            create.label(text="Select meshes and organize them into a world.")
+            create.operator("swp.create_world", text="Create World from Selection", icon="OUTLINER_COLLECTION")
             return
 
-        info = layout.box()
-        info.label(text="Active Planet", icon="WORLD")
-        info.label(text=f"Radius: {root.get('sw_radius', 0.0):g}")
-        info.label(text=f"Resolution: {root.get('sw_resolution', 0)}")
-        info.label(text=f"Mode: {root.get('sw_mode', 'FLAT')}")
-        row = layout.row(align=True)
-        row.operator("swpb.show_flat", text="Flat Net")
-        row.operator("swpb.show_sphere", text="Sphere")
-        layout.operator("swpb.sync_seams", text="Sync Regions", icon="FILE_REFRESH")
-        layout.operator("swpb.prepare_export", text="Prepare Sphere for Godot", icon="EXPORT")
+        settings = get_world_settings(root)
+        if settings is None:
+            layout.label(text="World settings are unavailable. Re-enable SphereWorld.", icon="ERROR")
+            return
 
-        masks = layout.box()
-        masks.label(text="One RGBA Material Color")
-        masks.label(text="Choose a channel, then paint grayscale values.")
-        masks.label(text="White increases the mask; black reduces it.")
+        world_box = layout.box()
+        world_box.label(text="World", icon="WORLD")
+        world_box.label(text=f"Root: {root.name}")
+        world_box.label(text=f"Mesh objects: {len(get_world_mesh_objects(root))}")
+        active_obj = context.active_object
+        if active_obj is not None and active_obj.type == "MESH" and find_world_root_from_object(active_obj) == root:
+            world_box.prop(active_obj, "swp_exclude_from_area", text="Exclude active mesh from area analysis")
+        row = world_box.row(align=True)
+        row.operator("swp.add_selected_meshes", text="Add Selected", icon="ADD")
+        row.operator("swp.analyze_world", text="Analyze", icon="TRACKING")
+
+        geometry_box = layout.box()
+        geometry_box.label(text="Geometry", icon="MESH_DATA")
+        if not get_world_mesh_objects(root):
+            create = context.scene.swp_create_settings
+            geometry_box.prop(create, "planet_radius")
+            geometry_box.prop(create, "icosphere_subdivisions")
+            geometry_box.operator("swp.add_base_planet_mesh", text="Create Base Planet Mesh", icon="MESH_ICOSPHERE")
+        else:
+            geometry_box.label(text="Master geometry is edited directly in Blender.")
+            geometry_box.label(text="Topology is unrestricted; no flatten/rebuild operation.")
+
+        if "swp_analysis_area_m2" in root:
+            analysis = layout.box()
+            analysis.label(text="Geometry Analysis", icon="DRIVER_DISTANCE")
+            analysis.label(text=f"Surface Area: {_format_area(float(root.get('swp_analysis_area_m2', 0.0)))}")
+            analysis.label(text=f"Triangles: {int(root.get('swp_analysis_triangle_count', 0)):,}")
+            analysis.label(text=f"Vertices: {int(root.get('swp_analysis_vertex_count', 0)):,}")
+            analysis.label(text=f"Meshes: {int(root.get('swp_analysis_mesh_count', 0)):,}")
+            analysis.label(text=f"Distance from origin: {float(root.get('swp_analysis_radial_min_m', 0.0)):.1f} – {float(root.get('swp_analysis_radial_max_m', 0.0)):.1f} m")
+            timestamp = root.get("swp_analysis_timestamp", "")
+            if timestamp:
+                analysis.label(text=f"Updated: {timestamp}")
+            analysis.operator("swp.show_analysis_report", text="Write Full Analysis Report", icon="TEXT")
+
+        biome_box = layout.box()
+        biome_box.label(text="Biome Matrix Palette", icon="COLOR")
+        biome_box.label(text=f"UV: {BIOME_UV_NAME} | Preview: {BIOME_PREVIEW_ATTRIBUTE}")
+        biome_box.template_list("SWP_UL_biomes", "", settings, "biomes", settings, "active_biome_index", rows=4)
+        row = biome_box.row(align=True)
+        row.operator("swp.add_biome", text="Add", icon="ADD")
+        row.operator("swp.remove_biome", text="Remove", icon="REMOVE")
+        if settings.biomes:
+            active_index = max(0, min(settings.active_biome_index, len(settings.biomes) - 1))
+            active = settings.biomes[active_index]
+            biome_box.prop(active, "name")
+            biome_box.prop(active, "color")
+            biome_box.prop(settings, "transition_target_index")
+            biome_box.prop(settings, "transition_axis")
+            row = biome_box.row(align=True)
+            row.operator("swp.assign_biome", text="Assign Biome to Faces / Mesh", icon="FACESEL")
+            row.operator("swp.select_biome_faces", text="Select Biome", icon="RESTRICT_SELECT_OFF")
+            biome_box.operator("swp.assign_biome_transition", text="Gradient Active → Target", icon="MOD_VERTEX_WEIGHT")
+            show_row = biome_box.row(align=True)
+            show_op = show_row.operator("swp.show_color_attribute", text="Show Biomes on Mesh", icon="SHADING_SOLID")
+            show_op.attribute_name = BIOME_PREVIEW_ATTRIBUTE
+            show_row.operator("swp.refresh_biome_preview", text="Refresh Preview", icon="FILE_REFRESH")
+        biome_box.separator()
+        biome_box.prop(settings, "palette_steps")
+        if settings.palette_image is not None:
+            biome_box.label(text=f"Matrix image: {settings.palette_image.name} ({settings.palette_image.size[0]} x {settings.palette_image.size[1]})")
+            biome_box.prop(settings, "palette_image", text="Generated Matrix")
+        biome_box.operator("swp.generate_biome_matrix", text="Generate Matrix + Refresh Mesh Preview", icon="IMAGE_DATA")
+        if root.get("swp_biome_palette_dirty", False):
+            biome_box.label(text="Palette colours changed: refresh preview/matrix.", icon="INFO")
+        biome_box.label(text="Rows = source biome; columns = target biome.")
+        biome_box.label(text=f"8 x 8 matrix; each transition has {settings.palette_steps} samples.")
+        biome_box.label(text=f"Generated texture: {BIOME_LIMIT * settings.palette_steps} x {BIOME_LIMIT * settings.palette_steps}.")
+        biome_box.label(text="Object Mode assigns all faces; Edit Mode assigns selected faces.")
+        biome_box.label(text="Use Face Select mode in Edit Mode for polygon assignment.")
+        biome_box.label(text="Solid viewport displays SW_BiomePreview automatically.")
+        reference = biome_box.box()
+        reference.label(text="Reference Image (optional)")
+        reference.prop(settings, "reference_palette_image")
+        row = reference.row(align=True)
+        row.operator("swp.load_reference_palette", text="Load Image", icon="FILE_FOLDER")
+        reference.prop(settings, "sample_u")
+        reference.prop(settings, "sample_v")
+        reference.operator("swp.sample_biome_color", text="Sample into Active Biome", icon="EYEDROPPER")
+
+        surface_box = layout.box()
+        surface_box.label(text="Surface Data", icon="MATERIAL")
+        surface_box.prop(settings, "surface_slot")
+        surface_box.operator("swp.assign_surface_id", text="Assign Surface ID to Faces", icon="FACESEL")
+        surface_box.prop(settings, "surface_tint")
+        surface_box.operator("swp.apply_surface_tint", text="Apply Tint to Faces", icon="COLOR")
+        row = surface_box.row(align=True)
+        op = row.operator("swp.show_color_attribute", text="Show Biomes")
+        op.attribute_name = BIOME_PREVIEW_ATTRIBUTE
+        op = row.operator("swp.show_color_attribute", text="Show Surface IDs")
+        op.attribute_name = SURFACE_ID_PREVIEW_ATTRIBUTE
+        op = surface_box.operator("swp.show_color_attribute", text="Show Tint")
+        op.attribute_name = SURFACE_TINT_ATTRIBUTE
+        surface_box.separator()
+        surface_box.label(text="Packed RGBA Surface Masks")
         for mask_name in MASK_NAMES:
-            op = masks.operator(
-                "swpb.activate_mask", text=f"Paint {mask_name.capitalize()}",
-                depress=(root.get("sw_active_mask", "") == mask_name),
-            )
+            op = surface_box.operator("swp.paint_surface_mask", text=f"Paint {mask_name.capitalize()}", icon="BRUSH_DATA")
             op.mask_name = mask_name
 
-        status = root.get("sw_status", "")
-        if status:
-            status_box = layout.box()
-            status_box.label(text="Status", icon="INFO")
-            for start in range(0, len(status), 48):
-                status_box.label(text=status[start:start + 48])
+        export_box = layout.box()
+        export_box.label(text="Godot Export Utilities", icon="EXPORT")
+        export_box.operator("swp.prepare_export", text="Prepare for Godot Export", icon="EXPORT")
+        row = export_box.row(align=True)
+        row.operator("swp.add_collision_suffix", text="Add -col")
+        row.operator("swp.remove_collision_suffix", text="Remove -col")
+        export_box.label(text="Godot UV = biome pair/blend; UV2 = Surface ID; COLOR = legacy RGBA masks.")
 
-        collision = layout.box()
-        collision.label(text="Godot Collision Tag")
-        row = collision.row(align=True)
-        row.operator("swpb.add_collision_suffix", text="Add -col")
-        row.operator("swpb.remove_collision_suffix", text="Remove -col")
-        collision.label(text="Naming tag only; collision mesh generation is not included.")
+        if context.mode != "OBJECT":
+            info = layout.box()
+            info.label(text="Area analysis / matrix refresh require Object Mode.", icon="INFO")
+            if context.mode == "EDIT_MESH":
+                info.label(text="Biome and Surface assignment use selected faces.")
 
 
 # -----------------------------------------------------------------------------
 # REGISTRATION
 # -----------------------------------------------------------------------------
 
+
 CLASSES = (
-    SWPB_Settings,
-    SWPB_OT_CreatePlanet,
-    SWPB_OT_ShowSphere,
-    SWPB_OT_ShowFlat,
-    SWPB_OT_SyncSeams,
-    SWPB_OT_ActivateMask,
-    SWPB_OT_PrepareExport,
-    SWPB_OT_AddCollisionSuffix,
-    SWPB_OT_RemoveCollisionSuffix,
-    SWPB_PT_MainPanel,
+    SWP_CreateSettings,
+    SWP_BiomeEntry,
+    SWP_WorldSettings,
+    SWP_OT_CreatePlanet,
+    SWP_OT_AddBasePlanetMesh,
+    SWP_OT_CreateWorld,
+    SWP_OT_AddSelectedMeshes,
+    SWP_OT_AnalyzeWorld,
+    SWP_OT_ShowAnalysisReport,
+    SWP_OT_AddBiome,
+    SWP_OT_RemoveBiome,
+    SWP_OT_GenerateBiomeMatrix,
+    SWP_OT_LoadReferencePalette,
+    SWP_OT_SampleBiomeColor,
+    SWP_OT_AssignBiome,
+    SWP_OT_AssignBiomeTransition,
+    SWP_OT_RefreshBiomePreview,
+    SWP_OT_SelectBiomeFaces,
+    SWP_OT_AssignSurfaceID,
+    SWP_OT_ApplySurfaceTint,
+    SWP_OT_ShowColorAttribute,
+    SWP_OT_PaintSurfaceMask,
+    SWP_OT_PrepareExport,
+    SWP_OT_AddCollisionSuffix,
+    SWP_OT_RemoveCollisionSuffix,
+    SWP_UL_Biomes,
+    SWP_PT_MainPanel,
 )
 
 
 def register():
-    # Keep registration safe in Blender's restricted registration context.
+    # Cleanly replace stale registrations if the script is re-run from Text Editor.
+    for prop_name, owner in (
+        ("swp_create_settings", bpy.types.Scene),
+        ("swp_world_settings", bpy.types.Object),
+        ("swp_exclude_from_area", bpy.types.Object),
+    ):
+        if hasattr(owner, prop_name):
+            delattr(owner, prop_name)
+
+    for cls in reversed(CLASSES):
+        registered_cls = getattr(bpy.types, cls.__name__, None)
+        if registered_cls is not None:
+            try:
+                bpy.utils.unregister_class(registered_cls)
+            except Exception:
+                pass
+
     for cls in CLASSES:
         bpy.utils.register_class(cls)
-    bpy.types.Scene.swpb_settings = PointerProperty(type=SWPB_Settings)
-    if not bpy.app.timers.is_registered(auto_commit_timer):
-        bpy.app.timers.register(auto_commit_timer, first_interval=0.1, persistent=True)
+
+    bpy.types.Scene.swp_create_settings = PointerProperty(type=SWP_CreateSettings)
+    bpy.types.Object.swp_world_settings = PointerProperty(type=SWP_WorldSettings)
+    bpy.types.Object.swp_exclude_from_area = BoolProperty(
+        name="Exclude from Area Analysis",
+        description="Exclude this mesh from SphereWorld surface-area calculations",
+        default=False,
+    )
+    if not bpy.app.timers.is_registered(_paint_commit_timer):
+        bpy.app.timers.register(_paint_commit_timer, first_interval=0.25, persistent=True)
 
 
 def unregister():
-    global _tracked_sculpt_object_name, _paint_session
-    if bpy.app.timers.is_registered(auto_commit_timer):
-        bpy.app.timers.unregister(auto_commit_timer)
-    _tracked_sculpt_object_name = None
+    global _paint_session
+    if _paint_session is not None:
+        painted_obj = bpy.data.objects.get(_paint_session.get("object_name", ""))
+        if painted_obj is not None:
+            _finish_mask_paint(painted_obj)
     _paint_session = None
-    if hasattr(bpy.types.Scene, "swpb_settings"):
-        del bpy.types.Scene.swpb_settings
+    if bpy.app.timers.is_registered(_paint_commit_timer):
+        bpy.app.timers.unregister(_paint_commit_timer)
+    for prop_name, owner in (
+        ("swp_create_settings", bpy.types.Scene),
+        ("swp_world_settings", bpy.types.Object),
+        ("swp_exclude_from_area", bpy.types.Object),
+    ):
+        if hasattr(owner, prop_name):
+            delattr(owner, prop_name)
     for cls in reversed(CLASSES):
-        bpy.utils.unregister_class(cls)
+        registered_cls = getattr(bpy.types, cls.__name__, None)
+        if registered_cls is not None:
+            try:
+                bpy.utils.unregister_class(registered_cls)
+            except Exception:
+                pass
 
 
 if __name__ == "__main__":

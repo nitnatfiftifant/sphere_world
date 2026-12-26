@@ -42,7 +42,7 @@ materials/extract_format=0
 materials/extract_path=""
 _subresources={
 "materials": {
-"SphereWorld_SphereMesh_001_1": {
+"SphereWorld_PlanetSurface_Mesh_1": {
 "use_external/enabled": true,
 "use_external/fallback_path": "res://assets/sphere_terrain/sphere_terrain.tres",
 "use_external/path": "uid://bof68s6xpru2u"
