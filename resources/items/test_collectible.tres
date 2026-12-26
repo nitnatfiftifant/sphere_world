@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="ItemData" format=3 uid="uid://dswtwp4x7hexf"]
+
+[ext_resource type="Script" uid="uid://4y1vo3ndqudk" path="res://resources/items/item_data.gd" id="1_nv7bb"]
+[ext_resource type="Texture2D" uid="uid://dwytsj740usws" path="res://icon.svg" id="1_xg6p4"]
+
+[resource]
+script = ExtResource("1_nv7bb")
+item_id = &"ancient_coin"
+display_name = "Древняя монета"
+description = "Странная монета с изображением осколка луны. Излучает слабую магию"
+icon = ExtResource("1_xg6p4")
+max_stack = 1000
+grants_skill_points = 1

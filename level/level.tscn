@@ -128,8 +128,8 @@ volumetric_fog_temporal_reprojection_amount = 0.99
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_eq1eu"]
 shader = ExtResource("3_yy0t1")
-shader_parameter/panini_amount = 0.3390000161025
-shader_parameter/zoom_compensation = 1.15
+shader_parameter/panini_amount = 0.33200001577
+shader_parameter/zoom_compensation = 1.5
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_underwater"]
 shader = ExtResource("58_under")
@@ -147,10 +147,10 @@ shader_parameter/vignette_strength = 0.65
 shader = ExtResource("56_psxsh")
 shader_parameter/resolution_y = 240
 shader_parameter/color_bit_depth = 5
-shader_parameter/dither_strength = 1.0
-shader_parameter/chromatic_aberration = 0.002
-shader_parameter/vignette_strength = 0.45
-shader_parameter/vignette_radius = 1.1
+shader_parameter/dither_strength = 2.0
+shader_parameter/chromatic_aberration = 0.01999999955297
+shader_parameter/vignette_strength = 1.0
+shader_parameter/vignette_radius = 1.10000001639131
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_oul6g"]
 radius = 0.15
@@ -358,6 +358,7 @@ planet = NodePath("../..")
 
 [node name="PSXPostProcess" type="CanvasLayer" parent="." unique_id=1602369433]
 layer = 3
+visible = false
 
 [node name="PSXScreen" type="ColorRect" parent="PSXPostProcess" unique_id=734090569]
 material = SubResource("ShaderMaterial_psx")
@@ -370,6 +371,7 @@ mouse_filter = 2
 
 [node name="Player" parent="." unique_id=1652843523 node_paths=PackedStringArray("planet") instance=ExtResource("1_7lnir")]
 transform = Transform3D(-0.9659258, 0, -0.25881913, 0, 1, 0, 0.25881913, 0, -0.9659258, 0.14278793, -382.04224, 2.1481428)
+sprint_speed = 100.0
 planet = NodePath("..")
 align_speed = 30.0
 
@@ -381,7 +383,6 @@ shape = SubResource("CapsuleShape3D_oul6g")
 [node name="Bioms" type="Node3D" parent="Level" unique_id=547126146]
 
 [node name="Water" type="MeshInstance3D" parent="Level/Bioms" unique_id=836437820]
-visible = false
 material_override = SubResource("ShaderMaterial_fc43q")
 mesh = SubResource("SphereMesh_5sooq")
 

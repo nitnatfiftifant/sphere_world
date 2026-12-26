@@ -15,6 +15,15 @@ const ATTR_KEYS: Array[String] = [
 @export var race: RaceData
 @export var debug_action: StringName = &"debug_character"
 
+# --- Модульная система (для Автоматонов и Големов) ---
+@export_group("Модули (Automaton/Golem)")
+@export var core_module: Resource       # Ссылка на AutomatonCore (наследует ItemData или отдельный Resource)
+@export var chassis_module: Resource    # Корпус (влияет на вес, броню, слоты)
+@export var right_arm: Resource         # Правая рука (оружие/навык)
+@export var left_arm: Resource          # Левая рука (щит/второе оружие/инструмент)
+@export var legs_module: Resource       # Ноги (мобильность)
+@export var head_module: Resource       # Сенсоры/Голова (восприятие, диалоги)
+
 var attributes: Dictionary = {}
 var hp: float = 100.0
 var max_hp: float = 100.0
@@ -68,14 +77,40 @@ func _init_from_race() -> void:
 
 func _recalc_vitals(fill: bool = false) -> void:
 	var endu: int = int(attributes.get("endurance", 5))
+	var str: int = int(attributes.get("strength", 5))
+	
+	# 1. Базовые значения от атрибутов (ваша оригинальная логика)
 	max_hp = 50.0 + endu * 10.0
 	max_stamina = 50.0 + endu * 8.0
+	
+	# 2. Модификаторы от модулей (если раса Автоматон/Голем)
+	if race.progression_mode == RaceData.ProgressionMode.MODULAR:
+		var total_weight = 0.0
+		var armor_bonus = 0.0
+		var energy_bonus = 0.0
+		
+		var modules = [core_module, chassis_module, right_arm, left_arm, legs_module, head_module]
+		for module in modules:
+			if module != null and module.has_method("get_weight"):
+				total_weight += module.get_weight()
+			if module != null and module.has_method("get_armor"):
+				armor_bonus += module.get_armor()
+			if module != null and module.has_method("get_energy_bonus"):
+				energy_bonus += module.get_energy_bonus()
+		
+		# Тяжелые модули снижают выносливость, но могут давать броню или энергию
+		max_hp += (total_weight * 5.0) + armor_bonus
+		max_stamina = maxf(10.0, max_stamina - (total_weight * 3.0)) + energy_bonus
+
+	# 3. Применяем ограничения и восстанавливаем пропорции
 	if fill:
 		hp = max_hp
 		stamina = max_stamina
 	else:
 		hp = minf(hp, max_hp)
 		stamina = minf(stamina, max_stamina)
+	
+	# Обновляем грузоподъемность (ваша оригинальная логика)
 	inventory.max_weight = _carry_weight()
 	vitals_changed.emit()
 
