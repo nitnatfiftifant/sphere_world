@@ -45,28 +45,30 @@ func _align_to_up(target_up: Vector3, delta: float) -> void:
 	var current_basis := global_transform.basis
 	var current_up := current_basis.y.normalized()
 	
-	# Если отклонение минимально, не делаем ничего (экономим ресурсы и избегаем микро-дрожания)
-	if current_up.dot(target_up) > 0.9999:
+	# Если уже выровнены, пропускаем вычисления (избегаем микро-дрожания)
+	var dot := current_up.dot(target_up)
+	if dot > 0.9999:
 		return
 	
-	# Находим ось вращения (горизонтальная ось, вокруг которой нужно наклонить персонажа)
-	var axis := current_up.cross(target_up).normalized()
+	# Сохраняем текущее направление взгляда персонажа (-Z)
+	var forward := -current_basis.z
 	
-	# Если ось вырождена (смотрим прямо в центр или от центра), пропускаем
-	if axis.length_squared() < 0.001:
-		return
-		
-	var angle := acos(clamp(current_up.dot(target_up), -1.0, 1.0))
+	# Проецируем вектор взгляда на плоскость, перпендикулярную новой нормали (target_up)
+	# Это гарантирует, что персонаж продолжит смотреть "туда же", но относительно новой поверхности
+	var new_forward := (forward - target_up * forward.dot(target_up)).normalized()
 	
-	# Создаем кватернион кратчайшего поворота от текущего UP к целевому UP
-	var q := Quaternion(axis, angle)
+	# Защита от вырождения (gimbal lock), если смотрим точно в центр сферы или от неё
+	if new_forward.length_squared() < 0.001:
+		var right := current_basis.x
+		new_forward = (right - target_up * right.dot(target_up)).normalized()
+		if new_forward.length_squared() < 0.001:
+			new_forward = Vector3.FORWARD # запасной вариант
 	
-	# Вычисляем целевой базис
-	var target_basis := (Basis(q) * current_basis).orthonormalized()
+	# Строим целевой ортонормированный базис: X = right, Y = up, Z = -forward
+	var new_right := target_up.cross(new_forward).normalized()
+	var target_basis := Basis(new_right, target_up, -new_forward).orthonormalized()
 	
-	# ПЛАВНО интерполируем текущий базис к целевому.
-	# slerp корректно обрабатывает вращение, не ломая локальный pitch камеры, 
-	# так как камера является дочерним объектом и сохраняет свой локальный поворот относительно тела.
+	# Плавная интерполяция к целевому базису
 	global_transform.basis = current_basis.slerp(target_basis, clampf(align_speed * delta, 0.0, 1.0))
 
 

@@ -24,7 +24,7 @@ metadata/_custom_type_script = "uid://bojm62kct0c1j"
 [node name="Player" type="CharacterBody3D" unique_id=1652843523 node_paths=PackedStringArray("character_sheet", "cam", "footsteps")]
 script = ExtResource("1_qjkh3")
 character_sheet = NodePath("CharacterSheet")
-cam = NodePath("Head")
+cam = NodePath("Head/Camera3D")
 footsteps = NodePath("FootstepsController")
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="." unique_id=1594220464]

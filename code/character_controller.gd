@@ -133,11 +133,15 @@ func _physics_process(delta: float) -> void:
 	_mouse_accum = Vector2.ZERO
 
 	var up := _get_up()
-	_align_to_up(up, delta)
 
+		# 1. СНАЧАЛА применяем поворот по рысканью (Yaw) от мыши
 	if absf(yaw_delta_deg) > 0.0001:
-		var yaw_q := Quaternion(global_transform.basis.y.normalized(), deg_to_rad(yaw_delta_deg))
+		var current_up := up.normalized()
+		var yaw_q := Quaternion(current_up, deg_to_rad(yaw_delta_deg))
 		global_transform.basis = (Basis(yaw_q) * global_transform.basis).orthonormalized()
+
+	# 2. ЗАТЕМ выравниваем персонажа по нормали сферы, сохраняя направление взгляда
+	_align_to_up(up, delta)
 
 	var foot_pos := global_position - up * foot_offset
 	_update_surface_state(foot_pos, up)
