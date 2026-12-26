@@ -104,6 +104,7 @@
 [ext_resource type="MultiMesh" uid="uid://bdh2lelo2dvgs" path="res://assets/trees/generated/mmi_41.res" id="101_584hy"]
 [ext_resource type="MultiMesh" uid="uid://dft7mrj2gvn04" path="res://assets/trees/generated/mmi_42.res" id="102_ijs6c"]
 [ext_resource type="MultiMesh" uid="uid://4rblen3n828l" path="res://assets/trees/generated/mmi_43.res" id="103_pfutd"]
+[ext_resource type="PackedScene" uid="uid://cuohlt4ayblis" path="res://assets/sphere_terrain/Untitled.glb" id="105_yy0t1"]
 
 [sub_resource type="Environment" id="Environment_world"]
 background_mode = 1
@@ -338,6 +339,7 @@ mouse_filter = 2
 
 [node name="UnderwaterLayer" type="CanvasLayer" parent="." unique_id=1258152563]
 layer = 2
+visible = false
 
 [node name="UnderwaterScreen" type="ColorRect" parent="UnderwaterLayer" unique_id=176648316 node_paths=PackedStringArray("planet")]
 visible = false
@@ -364,6 +366,7 @@ shape = SubResource("CapsuleShape3D_oul6g")
 [node name="Bioms" type="Node3D" parent="Level" unique_id=547126146]
 
 [node name="Water" type="MeshInstance3D" parent="Level/Bioms" unique_id=836437820]
+visible = false
 material_override = SubResource("ShaderMaterial_fc43q")
 mesh = SubResource("SphereMesh_5sooq")
 
@@ -854,6 +857,7 @@ radial_segments = 24
 rings = 12
 
 [node name="sphere_world-col" parent="Level" unique_id=1477166396 instance=ExtResource("6_ivpvi")]
+visible = false
 
 [node name="Builds" type="Node3D" parent="." unique_id=47905563]
 
@@ -967,6 +971,8 @@ transform = Transform3D(1, 0, 0, 0, 0.99999994, 0, 0, 0, 0.99999994, 0, 0, 0)
 
 [node name="CSGBakedCollisionShape3D" parent="Builds/Village/House6/GravityPintHelper/House/StaticBody3D" parent_id_path=PackedInt32Array(1753521408, 845056518) index="0" unique_id=175929097]
 shape = SubResource("ConcavePolygonShape3D_5s0bv")
+
+[node name="Untitled" parent="." unique_id=51239504 instance=ExtResource("105_yy0t1")]
 
 [editable path="Player"]
 [editable path="Builds/Village/House/GravityPintHelper/House"]

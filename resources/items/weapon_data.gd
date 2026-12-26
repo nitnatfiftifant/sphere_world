@@ -1,7 +1,8 @@
 class_name WeaponData
-extends Resource
+extends ItemData
 
 ## Конфигурация оружия: визуал, тайминги, стоимость и атаки.
+## Наследует ItemData (id, имя, вес, иконка…).
 
 enum WeaponCategory {
 	SWORD,
@@ -13,14 +14,9 @@ enum WeaponCategory {
 	SHIELD,
 }
 
-@export_group("Info")
-@export var weapon_name: String = ""
-@export_multiline var description: String = ""
-@export var scene: PackedScene
-@export var icon: Texture2D
-
-@export_group("Gameplay")
+@export_group("Weapon")
 @export var category: WeaponCategory = WeaponCategory.SWORD
+@export var scene: PackedScene
 @export var attack_cooldown: float = 0.3
 @export var charge_speed: float = 0.5
 @export var cost_attack: int = 10
