@@ -6,21 +6,23 @@ class_name GravityCharacter extends CharacterBody3D
 @export var reference_radius := 500.0
 @export var align_speed := 10.0
 
-# "Кнопка" в инспекторе — ставим чекбокс, он сразу сбрасывается
+# Inspector button: enable once to align, then reset automatically.
 @export var align_to_surface: bool = false:
 	set(v):
 		if v and Engine.is_editor_hint() and planet:
 			_editor_align()
-		align_to_surface = false  # сразу сбрасываем, ведёт себя как кнопка
+		align_to_surface = false
 
 
 func _get_gravity() -> float:
 	if not planet:
 		return gravity_strength
+
 	var dist := global_position.distance_to(planet.global_position)
 	if dist < 0.01:
 		return gravity_strength
-	# Чем ближе к центру (dist меньше), тем сильнее
+
+	# Gravity gets stronger closer to the planet center.
 	return gravity_strength * (reference_radius / max(dist, reference_radius * 0.1))
 
 
@@ -42,38 +44,61 @@ func _physics_process(delta: float) -> void:
 
 
 func _align_to_up(target_up: Vector3, delta: float) -> void:
-	var current_basis := global_transform.basis
-	var current_up := current_basis.y.normalized()
-	
-	# Если уже выровнены, пропускаем вычисления (избегаем микро-дрожания)
-	var dot := current_up.dot(target_up)
-	if dot > 0.9999:
+	if target_up.length_squared() < 0.000001:
 		return
-	
-	# Сохраняем текущее направление взгляда персонажа (-Z)
+
+	target_up = target_up.normalized()
+
+	# Work from an orthonormal basis. Older versions of this function used
+	# target_up.cross(new_forward) for the right axis, which creates a
+	# left-handed (mirrored) basis. Repair that case before making a quaternion.
+	var current_basis := global_transform.basis.orthonormalized()
+	if current_basis.determinant() < 0.0:
+		current_basis.x = -current_basis.x
+		global_transform.basis = current_basis
+
+	var current_up := current_basis.y.normalized()
+	var up_dot := current_up.dot(target_up)
+	if up_dot > 0.99999:
+		return
+
+	# Preserve heading while projecting it onto the tangent plane of the planet.
 	var forward := -current_basis.z
-	
-	# Проецируем вектор взгляда на плоскость, перпендикулярную новой нормали (target_up)
-	# Это гарантирует, что персонаж продолжит смотреть "туда же", но относительно новой поверхности
-	var new_forward := (forward - target_up * forward.dot(target_up)).normalized()
-	
-	# Защита от вырождения (gimbal lock), если смотрим точно в центр сферы или от неё
-	if new_forward.length_squared() < 0.001:
-		var right := current_basis.x
-		new_forward = (right - target_up * right.dot(target_up)).normalized()
-		if new_forward.length_squared() < 0.001:
-			new_forward = Vector3.FORWARD # запасной вариант
-	
-	# Строим целевой ортонормированный базис: X = right, Y = up, Z = -forward
-	var new_right := target_up.cross(new_forward).normalized()
-	var target_basis := Basis(new_right, target_up, -new_forward).orthonormalized()
-	
-	# Плавная интерполяция к целевому базису
-	global_transform.basis = current_basis.slerp(target_basis, clampf(align_speed * delta, 0.0, 1.0))
+	forward -= target_up * forward.dot(target_up)
+
+	# Looking almost parallel to the new up vector makes the projection degenerate.
+	# Select a stable reference axis in that rare case.
+	if forward.length_squared() < 0.000001:
+		var reference_axis := Vector3.FORWARD
+		if absf(target_up.dot(reference_axis)) > 0.95:
+			reference_axis = Vector3.RIGHT
+		forward = reference_axis - target_up * reference_axis.dot(target_up)
+
+	forward = forward.normalized()
+
+	# Right = forward x up. This order is important:
+	# with forward = -Z and up = +Y, right must be +X.
+	var right := forward.cross(target_up)
+	if right.length_squared() < 0.000001:
+		return
+	right = right.normalized()
+
+	# Recompute forward to remove accumulated numerical error.
+	forward = target_up.cross(right).normalized()
+
+	# Columns are local right, up, and backward (-forward).
+	# This basis has a positive determinant and is safe for quaternion slerp.
+	var target_basis := Basis(right, target_up, -forward).orthonormalized()
+
+	var current_q := current_basis.get_rotation_quaternion()
+	var target_q := target_basis.get_rotation_quaternion()
+	var weight := clampf(align_speed * delta, 0.0, 1.0)
+	global_transform.basis = Basis(current_q.slerp(target_q, weight)).orthonormalized()
 
 
-# Вызывается из инспектора — мгновенно выравнивает по поверхности
+# Immediate alignment button for the editor.
 func _editor_align() -> void:
 	var up := _get_up()
-	var q := Quaternion(global_transform.basis.y, up)
-	global_transform.basis = Basis(q) * global_transform.basis
+	if up.length_squared() < 0.000001:
+		return
+	_align_to_up(up, 1.0)

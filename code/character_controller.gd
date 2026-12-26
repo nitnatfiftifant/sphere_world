@@ -113,12 +113,16 @@ func _process(_delta: float) -> void:
 func _update_camera_visual(t: float) -> void:
 	if cam == null:
 		return
+
 	var p := _prev_pos.lerp(_curr_pos, t)
 	var interp_basis := Basis(_prev_quat.slerp(_curr_quat, t)).orthonormalized()
-
 	var cam_pos := p + interp_basis * camera_offset
-	var pitch_q := Quaternion(interp_basis.x, deg_to_rad(_pitch_deg))
-	cam.global_transform = Transform3D((Basis(pitch_q) * interp_basis).orthonormalized(), cam_pos)
+
+	# Apply pitch in the character's local space around local +X.
+	# Positive pitch rotates the camera upward (Godot cameras look along -Z).
+	var pitch_basis := Basis(Vector3.RIGHT, deg_to_rad(_pitch_deg))
+	var camera_basis := (interp_basis * pitch_basis).orthonormalized()
+	cam.global_transform = Transform3D(camera_basis, cam_pos)
 
 
 func _physics_process(delta: float) -> void:
@@ -134,13 +138,12 @@ func _physics_process(delta: float) -> void:
 
 	var up := _get_up()
 
-		# 1. СНАЧАЛА применяем поворот по рысканью (Yaw) от мыши
+	# Apply yaw around the current radial up axis.
 	if absf(yaw_delta_deg) > 0.0001:
-		var current_up := up.normalized()
-		var yaw_q := Quaternion(current_up, deg_to_rad(yaw_delta_deg))
+		var yaw_q := Quaternion(up.normalized(), deg_to_rad(yaw_delta_deg))
 		global_transform.basis = (Basis(yaw_q) * global_transform.basis).orthonormalized()
 
-	# 2. ЗАТЕМ выравниваем персонажа по нормали сферы, сохраняя направление взгляда
+	# Re-align the character without mirroring its local coordinate frame.
 	_align_to_up(up, delta)
 
 	var foot_pos := global_position - up * foot_offset
@@ -153,7 +156,7 @@ func _physics_process(delta: float) -> void:
 		var water_depth := foot_pos.distance_to(planet.global_position) - water_radius
 		var submersion := clampf(water_depth / 0.8, 0.0, 1.4)
 		vert_speed += (-grav + buoyancy_strength * submersion) * delta
-		# Ныряние при взгляде вниз и движении вперёд
+		# Dive when looking down and moving forward.
 		if Input.is_action_pressed("move_forward") and _pitch_deg < -20.0:
 			vert_speed += (_pitch_deg / 89.0) * walk_speed * delta * 6.0
 		vert_speed = move_toward(vert_speed, 0.0, water_vertical_drag * delta)
