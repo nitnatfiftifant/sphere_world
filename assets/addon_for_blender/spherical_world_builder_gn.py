@@ -586,7 +586,7 @@ class SWB_PT_MainPanel(bpy.types.Panel):
         obj = context.active_object
         if obj and obj.type == "MESH" and obj.get("swb_is_patch", False):
             display_box = layout.box()
-            display_box.label(text="Selected Patch", icon="MOD_NODES")
+            display_box.label(text="Selected Patch", icon="GEOMETRY_NODES")
             row = display_box.row(align=True)
             flat_op = row.operator("swb.set_projection", text="Flat")
             flat_op.projected = False
