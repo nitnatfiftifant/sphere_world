@@ -118,7 +118,6 @@ tonemap_exposure = 1.25
 ssao_radius = 16.0
 ssao_intensity = 16.0
 ssil_radius = 16.0
-fog_enabled = true
 fog_light_color = Color(0.24166, 0.26997858, 0.30396912, 1)
 fog_density = 0.0015
 volumetric_fog_enabled = true
