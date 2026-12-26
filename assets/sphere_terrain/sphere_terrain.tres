@@ -1,22 +1,15 @@
 [gd_resource type="ShaderMaterial" format=3 uid="uid://bof68s6xpru2u"]
 
 [ext_resource type="Shader" uid="uid://c1rdwj0xw2ufd" path="res://assets/sphere_terrain/sphere_terrain.gdshader" id="1_shader"]
-[ext_resource type="Texture2DArray" uid="uid://di6f868q0qnx1" path="res://assets/sphere_terrain/biome_surface_array.res" id="2_biome_array"]
+[ext_resource type="Texture2DArray" uid="uid://di6f868q0qnx1" path="res://assets/sphere_terrain/biome_surface_array.res" id="2_surface_array"]
 
 [resource]
 render_priority = 0
 shader = ExtResource("1_shader")
-shader_parameter/use_biome_surface_array = true
-shader_parameter/biome_surface_array = ExtResource("2_biome_array")
-shader_parameter/biome_palette_steps = 16
-shader_parameter/biome_count = 8
-shader_parameter/use_legacy_rgba_masks = false
-shader_parameter/grass_roughness = 0.92
-shader_parameter/rock_roughness = 0.78
-shader_parameter/dirt_roughness = 0.88
-shader_parameter/sand_roughness = 0.84
+shader_parameter/surface_texture_array = ExtResource("2_surface_array")
 shader_parameter/world_texture_scale = 1.0950000520124998
 shader_parameter/triplanar_sharpness = 4.0
+shader_parameter/surface_count = 64
 shader_parameter/planet_center = Vector3(0, 0, 0)
 shader_parameter/terrain_tint = Color(1, 1, 1, 1)
 shader_parameter/terrain_roughness = 0.88

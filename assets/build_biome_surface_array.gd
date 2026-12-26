@@ -1,67 +1,63 @@
 @tool
 extends EditorScript
 
-## SphereWorld Texture2DArray builder.
+## SphereWorld global Surface Texture2DArray builder.
 ##
-## IMPORTANT:
-## Run this as an EditorScript from the Script Editor (File > Run), or
-## right-click this .gd file in the FileSystem dock and choose Run.
-## Do NOT assign it to an imported asset's Import > import_script/path option.
+## The original folders are retained to avoid moving 64 existing texture files.
+## Every PNG is now one global Surface ID layer:
+##   Surface ID = folder_index * 8 + texture_index (0..63).
+## The output resource keeps its legacy filename/UID so existing GLB references
+## do not break. Its contents are no longer interpreted as Biome x Surface.
 ##
-## Expected source layout (8 biomes x 8 surface types):
-## res://assets/biome_textures/00/00.png ... 00/07.png
-## res://assets/biome_textures/01/00.png ... 01/07.png
-## ...
-## res://assets/biome_textures/07/00.png ... 07/07.png
-##
-## Layer index = biome_id * 8 + surface_id.
-## All source PNGs must have identical dimensions. Square images are recommended.
+## Run from the Script Editor (File > Run). Never assign this to an imported
+## asset's Import > import_script/path field.
 
 const INPUT_ROOT := "res://assets/biome_textures"
 const OUTPUT_PATH := "res://assets/sphere_terrain/biome_surface_array.res"
-const BIOME_COUNT := 8
-const SURFACE_COUNT := 8
+const SURFACE_GROUP_COUNT := 8
+const SURFACES_PER_GROUP := 8
+const TOTAL_SURFACES := SURFACE_GROUP_COUNT * SURFACES_PER_GROUP
 const REQUIRE_SQUARE_IMAGES := true
 
+
 func _run() -> void:
-	print("[SphereWorld] Building biome Texture2DArray...")
-	print("[SphereWorld] Source: %s" % INPUT_ROOT)
-	print("[SphereWorld] Output: %s" % OUTPUT_PATH)
+	print("[SphereWorld] Building global Surface ID Texture2DArray...")
+	print("[SphereWorld] Source folders: %s" % INPUT_ROOT)
+	print("[SphereWorld] Layer mapping: ID = folder * 8 + texture index")
+	print("[SphereWorld] Output (legacy resource path): %s" % OUTPUT_PATH)
 
 	var images: Array[Image] = []
 	var expected_size := Vector2i.ZERO
 	var missing_paths: PackedStringArray = []
 
-	# Read source PNG files directly. This deliberately bypasses ResourceLoader
-	# and imported-resource UIDs, so a missing/stale UID cannot block generation.
-	for biome_id in range(BIOME_COUNT):
-		for surface_id in range(SURFACE_COUNT):
-			var path := "%s/%02d/%02d.png" % [INPUT_ROOT, biome_id, surface_id]
+	# Direct disk reads deliberately avoid imported-resource UIDs.
+	for group_id in range(SURFACE_GROUP_COUNT):
+		for texture_index in range(SURFACES_PER_GROUP):
+			var surface_id := group_id * SURFACES_PER_GROUP + texture_index
+			var path := "%s/%02d/%02d.png" % [INPUT_ROOT, group_id, texture_index]
 			var absolute_path := ProjectSettings.globalize_path(path)
 
 			if not FileAccess.file_exists(absolute_path):
-				missing_paths.append(path)
+				missing_paths.append("Surface %02d: %s" % [surface_id, path])
 				continue
 
 			var image := Image.load_from_file(absolute_path)
 			if image == null or image.is_empty():
-				push_error("[SphereWorld] Could not read PNG: %s" % path)
+				push_error("[SphereWorld] Could not read Surface %02d: %s" % [surface_id, path])
 				return
 
 			var image_size := Vector2i(image.get_width(), image.get_height())
-			if images.is_empty() and missing_paths.is_empty():
-				expected_size = image_size
-			elif expected_size == Vector2i.ZERO:
+			if expected_size == Vector2i.ZERO:
 				expected_size = image_size
 			elif image_size != expected_size:
 				push_error(
-					"[SphereWorld] Image size mismatch at %s. Expected %s, got %s."
-					% [path, expected_size, image_size]
+					"[SphereWorld] Size mismatch at Surface %02d (%s). Expected %s, got %s."
+					% [surface_id, path, expected_size, image_size]
 				)
 				return
 
 			if REQUIRE_SQUARE_IMAGES and image_size.x != image_size.y:
-				push_error("[SphereWorld] Texture must be square: %s (%s)" % [path, image_size])
+				push_error("[SphereWorld] Surface texture must be square: %s (%s)" % [path, image_size])
 				return
 
 			image.convert(Image.FORMAT_RGBA8)
@@ -69,20 +65,19 @@ func _run() -> void:
 				image.clear_mipmaps()
 			var mip_error: Error = image.generate_mipmaps()
 			if mip_error != OK:
-				push_error("[SphereWorld] Could not generate mipmaps for: %s" % path)
+				push_error("[SphereWorld] Could not generate mipmaps for Surface %02d: %s" % [surface_id, path])
 				return
-
 			images.append(image)
 
 	if not missing_paths.is_empty():
 		push_error(
-			"[SphereWorld] Missing %d of 64 source textures. First missing files:\n%s"
-			% [missing_paths.size(), "\n".join(missing_paths.slice(0, 16))]
+			"[SphereWorld] Missing %d of %d surface textures. First missing files:\n%s"
+			% [missing_paths.size(), TOTAL_SURFACES, "\n".join(missing_paths.slice(0, 16))]
 		)
 		return
 
-	if images.size() != BIOME_COUNT * SURFACE_COUNT:
-		push_error("[SphereWorld] Expected 64 images, loaded %d." % images.size())
+	if images.size() != TOTAL_SURFACES:
+		push_error("[SphereWorld] Expected %d Surface IDs, loaded %d." % [TOTAL_SURFACES, images.size()])
 		return
 
 	var array_texture := Texture2DArray.new()
@@ -104,16 +99,17 @@ func _run() -> void:
 		ResourceSaver.FLAG_COMPRESS
 	)
 	if save_error != OK:
-		push_error("[SphereWorld] Could not save Texture2DArray: %s" % error_string(save_error))
+		push_error("[SphereWorld] Could not save Surface Texture2DArray: %s" % error_string(save_error))
 		return
 
 	print(
-		"[SphereWorld] SUCCESS: saved %s (%d layers, %s per layer)."
+		"[SphereWorld] SUCCESS: saved %s (%d global Surface ID layers, %s each)."
 		% [OUTPUT_PATH, images.size(), expected_size]
 	)
-	print("[SphereWorld] Next: assign this resource to biome_surface_array and enable use_biome_surface_array.")
+	print("[SphereWorld] The material reads layer = Surface ID directly.")
 
-	# Open the generated resource in the Inspector for convenient inspection.
-	var saved_resource := ResourceLoader.load(OUTPUT_PATH, "Texture2DArray", ResourceLoader.CACHE_MODE_IGNORE)
+	var saved_resource := ResourceLoader.load(
+		OUTPUT_PATH, "Texture2DArray", ResourceLoader.CACHE_MODE_IGNORE
+	)
 	if saved_resource != null:
 		EditorInterface.edit_resource(saved_resource)

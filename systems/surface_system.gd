@@ -1,8 +1,10 @@
 class_name SurfaceSystem
 extends Node
 
-## Определяет тип поверхности под ногами игрока по воде, метаданным коллайдера
-## и маскам биомов SphereWorld (через face_index в фоновом потоке).
+## Reads the primary global Surface ID from terrain UV2.
+## Surface IDs may be mapped to gameplay categories below. Unmapped IDs retain
+## the previous UV-mask footstep classification as a temporary compatibility path.
+## Water is never inferred from radial distance; water meshes must opt in explicitly.
 
 enum SurfaceType {
 	GRASS,
@@ -14,18 +16,23 @@ enum SurfaceType {
 	WOOD,
 }
 
+const SURFACE_TYPE_COUNT := 7
+
 @export var planet: Node3D
 @export var terrain_mesh_instance: MeshInstance3D
 @export var terrain_body: StaticBody3D
-@export var water_radius: float = 502.5
+## Optional map: array index = Surface ID, value = SurfaceType enum value.
+## Unmapped IDs use the legacy UV masks below until assigned here.
+@export var surface_type_by_id: PackedInt32Array = PackedInt32Array()
 
 @export var mask_01_tex: Texture2D = preload("res://assets/sphere_terrain/grass_mud_road_mask.png")
 @export var mask_02_tex: Texture2D = preload("res://assets/sphere_terrain/snow_ground_snow_swamp_mask.png")
 
 var _mask_01_img: Image
 var _mask_02_img: Image
+var _face_surface_ids: PackedInt32Array = PackedInt32Array()
 var _face_uvs: PackedVector2Array = PackedVector2Array()
-var _uvs_ready: bool = false
+var _surface_data_ready: bool = false
 var _task_id: int = -1
 
 
@@ -48,7 +55,7 @@ func _ready() -> void:
 			_mask_02_img.decompress()
 
 	if terrain_mesh_instance != null and terrain_mesh_instance.mesh != null:
-		_task_id = WorkerThreadPool.add_task(_build_face_uvs_worker.bind(terrain_mesh_instance.mesh))
+		_task_id = WorkerThreadPool.add_task(_build_face_surface_data_worker.bind(terrain_mesh_instance.mesh))
 
 
 func _exit_tree() -> void:
@@ -57,54 +64,76 @@ func _exit_tree() -> void:
 		_task_id = -1
 
 
-func _build_face_uvs_worker(mesh: Mesh) -> void:
-	if mesh.get_surface_count() == 0:
-		return
-	var mdt := MeshDataTool.new()
-	if mdt.create_from_surface(mesh, 0) != OK:
-		return
+func _build_face_surface_data_worker(mesh: Mesh) -> void:
+	var surface_ids := PackedInt32Array()
+	var face_uvs := PackedVector2Array()
 
-	var face_count := mdt.get_face_count()
-	var uvs := PackedVector2Array()
-	uvs.resize(face_count)
+	for surface_index in mesh.get_surface_count():
+		var mdt := MeshDataTool.new()
+		if mdt.create_from_surface(mesh, surface_index) != OK:
+			continue
+		for face_index in mdt.get_face_count():
+			var v0 := mdt.get_face_vertex(face_index, 0)
+			var v1 := mdt.get_face_vertex(face_index, 1)
+			var v2 := mdt.get_face_vertex(face_index, 2)
 
-	for i in face_count:
-		var uv0 := mdt.get_vertex_uv(mdt.get_face_vertex(i, 0))
-		var uv1 := mdt.get_vertex_uv(mdt.get_face_vertex(i, 1))
-		var uv2 := mdt.get_vertex_uv(mdt.get_face_vertex(i, 2))
-		uvs[i] = (uv0 + uv1 + uv2) / 3.0
+			var uv2_a := mdt.get_vertex_uv2(v0)
+			var uv2_b := mdt.get_vertex_uv2(v1)
+			var uv2_c := mdt.get_vertex_uv2(v2)
+			var encoded_id := (uv2_a.x + uv2_b.x + uv2_c.x) / 3.0
+			surface_ids.append(clampi(int(floor(clampf(encoded_id, 0.0, 0.999999) * 64.0)), 0, 63))
 
-	call_deferred("_on_uvs_ready", uvs)
+			var uv_a := mdt.get_vertex_uv(v0)
+			var uv_b := mdt.get_vertex_uv(v1)
+			var uv_c := mdt.get_vertex_uv(v2)
+			face_uvs.append((uv_a + uv_b + uv_c) / 3.0)
+
+	call_deferred("_on_surface_data_ready", surface_ids, face_uvs)
 
 
-func _on_uvs_ready(uvs: PackedVector2Array) -> void:
-	_face_uvs = uvs
-	_uvs_ready = true
+func _on_surface_data_ready(surface_ids: PackedInt32Array, face_uvs: PackedVector2Array) -> void:
+	_face_surface_ids = surface_ids
+	_face_uvs = face_uvs
+	_surface_data_ready = true
 
 
-func detect_surface(foot_pos: Vector3, collider: Object, face_index: int) -> SurfaceType:
-	if planet != null:
-		var dist := foot_pos.distance_to(planet.global_position)
-		if dist >= water_radius - 0.15:
+func get_surface_id_for_face(face_index: int) -> int:
+	if not _surface_data_ready or face_index < 0 or face_index >= _face_surface_ids.size():
+		return 0
+	return _face_surface_ids[face_index]
+
+
+func get_surface_type_for_id(surface_id: int) -> SurfaceType:
+	if surface_id >= 0 and surface_id < surface_type_by_id.size():
+		return clampi(surface_type_by_id[surface_id], 0, SURFACE_TYPE_COUNT - 1) as SurfaceType
+	return SurfaceType.STONE
+
+
+func detect_surface(_foot_pos: Vector3, collider: Object, face_index: int) -> SurfaceType:
+	if collider is Node:
+		var node := collider as Node
+		if node.has_meta("surface_type"):
+			return clampi(int(node.get_meta("surface_type")), 0, SURFACE_TYPE_COUNT - 1) as SurfaceType
+		if node.is_in_group("surface_water"):
 			return SurfaceType.WATER
+		if node.is_in_group("surface_wood"):
+			return SurfaceType.WOOD
+		if node.is_in_group("surface_stone"):
+			return SurfaceType.STONE
+		if node.has_meta("surface_id"):
+			return get_surface_type_for_id(int(node.get_meta("surface_id")))
 
-	if collider != null:
-		if collider is Node:
-			var node := collider as Node
-			if node.has_meta("surface_type"):
-				return int(node.get_meta("surface_type")) as SurfaceType
-			if node.is_in_group("surface_wood"):
-				return SurfaceType.WOOD
-			if node.is_in_group("surface_stone"):
-				return SurfaceType.STONE
-
-		if collider == terrain_body and _uvs_ready and face_index >= 0 and face_index < _face_uvs.size():
-			return _sample_biome_at_uv(_face_uvs[face_index])
+	if collider == terrain_body and _surface_data_ready:
+		var surface_id := get_surface_id_for_face(face_index)
+		if surface_id >= 0 and surface_id < surface_type_by_id.size():
+			return get_surface_type_for_id(surface_id)
+		if face_index >= 0 and face_index < _face_uvs.size():
+			return _sample_legacy_surface_at_uv(_face_uvs[face_index])
 
 	return SurfaceType.STONE
 
 
-func _sample_biome_at_uv(uv: Vector2) -> SurfaceType:
+func _sample_legacy_surface_at_uv(uv: Vector2) -> SurfaceType:
 	var u := fposmod(uv.x, 1.0)
 	var v := fposmod(uv.y, 1.0)
 

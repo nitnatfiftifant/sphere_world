@@ -8,12 +8,13 @@ extends Node3D
 @export var masks_01_texture: Texture2D = preload("res://assets/sphere_terrain/grass_mud_road_mask.png")
 @export var masks_02_texture: Texture2D = preload("res://assets/sphere_terrain/snow_ground_snow_swamp_mask.png")
 
-@export_category("Вода и биомы")
-@export var water_radius: float = 502.5
-@export var water_margin: float = 3.0
-@export var exclude_roads: bool = true
+@export_category("Фильтры поверхности")
+@export var allowed_surface_ids: PackedInt32Array = PackedInt32Array() ## Общий фильтр; пустой = все ID.
+@export var surface_ids_by_mesh: Dictionary = {} ## Имя дочернего MeshInstance3D -> PackedInt32Array допустимых Surface ID.
+@export_category("Legacy UV Mask Filters")
+@export var exclude_roads: bool = false ## Optional legacy UV-mask filter.
 @export var road_threshold: float = 0.25
-@export var exclude_deep_snow: bool = true
+@export var exclude_deep_snow: bool = false ## Optional legacy UV-mask filter.
 
 @export_category("Параметры")
 @export_range(0.0001, 0.01, 0.0001) var density: float = 0.001
@@ -278,16 +279,19 @@ func _generate_standard() -> void:
 			c.queue_free()
 
 	var meshes: Array[Mesh] = []
+	var mesh_names := PackedStringArray()
 	for c in palette_node.get_children():
 		if c is MeshInstance3D and c.mesh and not meshes.has(c.mesh):
 			meshes.append(c.mesh)
+			mesh_names.append(c.name)
 	if meshes.is_empty():
 		push_error("❌ Палитра пуста!")
 		return
 
 	var positions := PackedVector3Array()
 	var normals   := PackedVector3Array()
-	_sample_local(target_mesh.mesh, max_instances, positions, normals)
+	var sampled_surface_ids := PackedInt32Array()
+	_sample_local(target_mesh.mesh, max_instances, positions, normals, sampled_surface_ids)
 
 	if positions.is_empty():
 		push_error("❌ Не сгенерировано точек!")
@@ -298,7 +302,18 @@ func _generate_standard() -> void:
 	for i in meshes.size():
 		assignments.append(PackedInt32Array())
 	for j in positions.size():
-		assignments[randi() % meshes.size()].append(j)
+		var eligible: Array[int] = []
+		var sampled_id := sampled_surface_ids[j]
+		for mesh_index in meshes.size():
+			var mesh_name := mesh_names[mesh_index]
+			var rule: Variant = surface_ids_by_mesh.get(mesh_name, allowed_surface_ids)
+			var permitted: PackedInt32Array = allowed_surface_ids
+			if rule is PackedInt32Array and not (rule as PackedInt32Array).is_empty():
+				permitted = rule as PackedInt32Array
+			if permitted.is_empty() or permitted.has(sampled_id):
+				eligible.append(mesh_index)
+		if not eligible.is_empty():
+			assignments[eligible[randi() % eligible.size()]].append(j)
 
 	for i in range(meshes.size()):
 		var indices: PackedInt32Array = assignments[i]
@@ -345,16 +360,6 @@ func _generate_standard() -> void:
 		mmi.name        = "MMI_%d" % i
 		mmi.multimesh   = mm
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		# TODO
-		#mmi.material_override = StandardMaterial3D.new()
-		#mmi.material_override.cull_mode = StandardMaterial3D.CULL_DISABLED
-		#mmi.material_override.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
-		#mmi.material_override.alpha_scissor_threshold = 0.25
-		#mmi.material_override.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		#mmi.material_override.texture_filter = StandardMaterial3D.TEXTURE_FILTER_NEAREST
-		# Если нужен тот же материал, что у меша, скопируй его:
-		# mmi.material_override = meshes[i].surface_get_material(0).duplicate()
-		# mmi.material_override.cull_mode = StandardMaterial3D.CULL_DISABLED
 		mmi.transform   = target_mesh.transform
 		add_child(mmi)
 		if Engine.is_editor_hint() and get_tree().edited_scene_root:
@@ -364,7 +369,7 @@ func _generate_standard() -> void:
 
 
 func _sample_local(mesh: Mesh, limit: int,
-		out_pos: PackedVector3Array, out_norm: PackedVector3Array) -> void:
+		out_pos: PackedVector3Array, out_norm: PackedVector3Array, out_surface_ids: PackedInt32Array) -> void:
 	if density <= 0.0 or limit <= 0: return
 
 	var mask_img: Image = null
@@ -388,7 +393,6 @@ func _sample_local(mesh: Mesh, limit: int,
 		m2_img = masks_02_texture.get_image()
 		if m2_img and m2_img.is_compressed(): m2_img.decompress()
 
-	var water_limit := water_radius - water_margin
 	var face_data: Array = []
 	var total_area := 0.0
 
@@ -399,19 +403,23 @@ func _sample_local(mesh: Mesh, limit: int,
 			var v0 := mdt.get_vertex(mdt.get_face_vertex(i, 0))
 			var v1 := mdt.get_vertex(mdt.get_face_vertex(i, 1))
 			var v2 := mdt.get_vertex(mdt.get_face_vertex(i, 2))
-			if v0.length() >= water_limit and v1.length() >= water_limit and v2.length() >= water_limit:
-				continue
-			
+
 			var uv0 := mdt.get_vertex_uv(mdt.get_face_vertex(i, 0))
 			var uv1 := mdt.get_vertex_uv(mdt.get_face_vertex(i, 1))
 			var uv2 := mdt.get_vertex_uv(mdt.get_face_vertex(i, 2))
+
+			# Surface ID is stored in UV2.x and is constant per face.
+			var su0 := mdt.get_vertex_uv2(mdt.get_face_vertex(i, 0))
+			var su1 := mdt.get_vertex_uv2(mdt.get_face_vertex(i, 1))
+			var su2 := mdt.get_vertex_uv2(mdt.get_face_vertex(i, 2))
+			var surface_id := clampi(int(floor(clampf((su0.x + su1.x + su2.x) / 3.0, 0.0, 0.999999) * 64.0)), 0, 63)
 
 			var e1 := v1 - v0; var e2 := v2 - v0
 			var n  := e1.cross(e2).normalized()
 			var a  := 0.5 * e1.cross(e2).length()
 			if a < 0.01: continue
 
-			face_data.append([v0, v1, v2, uv0, uv1, uv2, n, a])
+			face_data.append([v0, v1, v2, uv0, uv1, uv2, n, a, surface_id])
 			total_area += a
 
 	if face_data.is_empty(): return
@@ -450,6 +458,7 @@ func _sample_local(mesh: Mesh, limit: int,
 		var v0: Vector3 = data[0]; var v1: Vector3 = data[1]; var v2: Vector3 = data[2]
 		var uv0: Vector2 = data[3]; var uv1: Vector2 = data[4]; var uv2: Vector2 = data[5]
 		var normal: Vector3 = data[6]
+		var sample_surface_id: int = data[8]
 
 		var r1 := sqrt(randf())
 		var r2 := randf()
@@ -458,8 +467,6 @@ func _sample_local(mesh: Mesh, limit: int,
 		var w2 := r1 * r2
 
 		var point := v0 * w0 + v1 * w1 + v2 * w2
-		if point.length() >= water_limit:
-			continue
 
 		var uv    := uv0 * w0 + uv1 * w1 + uv2 * w2
 		var u_norm := fposmod(uv.x, 1.0)
@@ -514,6 +521,7 @@ func _sample_local(mesh: Mesh, limit: int,
 
 		out_pos.push_back(point)
 		out_norm.push_back(normal)
+		out_surface_ids.push_back(sample_surface_id)
 		placed += 1
 
 	print("📍 Размещено: %d  |  Попыток: %d" % [placed, attempts])
