@@ -17,8 +17,9 @@ uniform vec3 planet_center = vec3(0.0, 0.0, 0.0);
 uniform vec4 terrain_tint : source_color = vec4(1.0, 1.0, 1.0, 1.0);
 uniform float terrain_roughness : hint_range(0.0, 1.0, 0.01) = 0.88;
 uniform float specular_amount : hint_range(0.0, 1.0, 0.01) = 0.16;
-// 0 = final material, 1 = primary ID, 2 = target ID, 3 = blend weight.
-uniform int debug_view : hint_range(0, 3, 1) = 0;
+// 0 = final material, 1 = primary ID, 2 = target ID, 3 = blend weight,
+// 4 = primary texture sample, 5 = target texture sample.
+uniform int debug_view : hint_range(0, 5, 1) = 0;
 
 varying vec3 v_world_position;
 varying vec3 v_world_normal;
@@ -73,6 +74,10 @@ void fragment() {
 		final_color = debug_id_color(target_id);
 	} else if (debug_view == 3) {
 		final_color = vec3(blend_weight, blend_weight, blend_weight);
+	} else if (debug_view == 4) {
+		final_color = triplanar_sample_surface(float(primary_id), world_position, world_normal);
+	} else if (debug_view == 5) {
+		final_color = triplanar_sample_surface(float(target_id), world_position, world_normal);
 	} else {
 		vec3 primary_sample = triplanar_sample_surface(float(primary_id), world_position, world_normal);
 		if (primary_id == target_id || blend_weight <= 0.0001) {

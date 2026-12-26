@@ -7,11 +7,11 @@
 render_priority = 0
 shader = ExtResource("1_shader")
 shader_parameter/surface_texture_array = ExtResource("2_surface_array")
-shader_parameter/world_texture_scale = 1.0950000520124998
+shader_parameter/world_texture_scale = 1.095
 shader_parameter/triplanar_sharpness = 4.0
 shader_parameter/surface_count = 64
 shader_parameter/planet_center = Vector3(0, 0, 0)
 shader_parameter/terrain_tint = Color(1, 1, 1, 1)
 shader_parameter/terrain_roughness = 0.88
 shader_parameter/specular_amount = 0.16
-shader_parameter/debug_view = 0
+shader_parameter/debug_view = 5

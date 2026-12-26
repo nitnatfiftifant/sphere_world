@@ -204,18 +204,6 @@ flip_faces = true
 radius = 502.5
 height = 1005.0
 
-[sub_resource type="Gradient" id="Gradient_5sooq"]
-offsets = PackedFloat32Array(0.28239202, 0.5481728)
-
-[sub_resource type="FastNoiseLite" id="FastNoiseLite_xr58e"]
-frequency = 0.0265
-
-[sub_resource type="NoiseTexture2D" id="NoiseTexture2D_gii56"]
-noise = SubResource("FastNoiseLite_xr58e")
-color_ramp = SubResource("Gradient_5sooq")
-seamless = true
-in_3d_space = true
-
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_sun"]
 render_priority = 0
 shader = ExtResource("60_sun")
@@ -392,9 +380,13 @@ material_override = SubResource("ShaderMaterial_fc43q")
 mesh = SubResource("SphereMesh_5sooq")
 
 [node name="MeshesTrees" type="Node3D" parent="Level/Bioms" unique_id=2034296908 node_paths=PackedStringArray("palette_node")]
+visible = false
 script = ExtResource("14_5xilp")
 palette_node = NodePath(".")
 mask_texture = ExtResource("7_idjqq")
+allowed_surface_ids = PackedInt32Array()
+exclude_roads = true
+exclude_deep_snow = true
 scale_min = 0.45
 scale_max = 0.75
 align_to_center = false
@@ -759,7 +751,6 @@ script = ExtResource("6_44x8d")
 [node name="OmniLight3D" type="OmniLight3D" parent="Level/Bioms/SunPivot" unique_id=1191088355]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -267.8244, 0, 0)
 light_energy = 6.897
-light_projector = SubResource("NoiseTexture2D_gii56")
 shadow_enabled = true
 shadow_reverse_cull_face = true
 shadow_blur = 10.0
