@@ -1,14 +1,14 @@
 bl_info = {
     "name": "SphereWorld",
     "author": "SphereWorld",
-    "version": (1, 1, 3),
+    "version": (1, 2, 1),
     "blender": (4, 5, 0),
     "location": "View3D > Sidebar > SphereWorld",
-    "description": "Planet geometry, biome matrix palette, surface attributes, analysis and export preparation",
+    "description": "Planet geometry, global Surface ID library, automatic transitions, analysis and export preparation",
     "category": "3D View",
 }
 
-"""SphereWorld 1.1.2
+"""SphereWorld 1.2.1
 
 The Blender mesh is the source of truth. This addon does not unfold geometry,
 rebuild topology, or restrict the world to a cube-sphere layout.
@@ -32,14 +32,16 @@ Vertex Paint workflow, surface IDs, tint colours, collision suffix helpers,
 area analysis, analysis reports, and export preparation.
 
 1.1.2 fixed legacy biome UV migration in Edit Mode and stale corner layers.
-1.1.3 adds the UV2 Surface ID export channel and enforces the runtime UV order
-required by the Godot terrain shader.
+1.2.1 adds the global 64-entry Surface ID library, automatic adjacent-surface transitions,
+and checked addon registration with rollback on failure.
 """
 
 import bpy
 import bmesh
 import json
 import math
+import colorsys
+import heapq
 from datetime import datetime
 from mathutils import Vector
 from bpy.props import (
@@ -292,20 +294,21 @@ def _reorder_uv_layers_for_godot(mesh, first_names):
 
 
 def _prepare_runtime_surface_uv(mesh):
-    """Encode each face's Surface ID in UV2.x for Godot's spatial shader."""
-    surface_id = _ensure_mesh_int_attribute(mesh, SURFACE_ID_ATTRIBUTE, "FACE", 0)
-    if len(surface_id.data) != len(mesh.polygons):
-        raise RuntimeError(
-            f"Surface ID count mismatch on {mesh.name}: "
-            f"{len(surface_id.data)} IDs for {len(mesh.polygons)} faces."
-        )
+    """Encode primary/target Surface IDs into Godot UV2, preserving UV0."""
+    surface_ids = _ensure_mesh_int_attribute(mesh, SURFACE_ID_ATTRIBUTE, "FACE", 0)
+    target_ids = _ensure_mesh_int_attribute(mesh, SURFACE_TARGET_ATTRIBUTE, "FACE", 0)
+    if len(surface_ids.data) != len(mesh.polygons) or len(target_ids.data) != len(mesh.polygons):
+        raise RuntimeError(f"Surface ID data is invalid on {mesh.name}.")
 
-    biome_uv = mesh.uv_layers.get(BIOME_UV_NAME)
-    if biome_uv is None or len(biome_uv.data) != len(mesh.loops):
-        raise RuntimeError(
-            f"Biome UV layer {BIOME_UV_NAME} is missing or invalid on {mesh.name}. "
-            "Refresh the biome preview before preparing export."
-        )
+    uv0 = None
+    for layer in mesh.uv_layers:
+        if layer.name not in {BIOME_UV_NAME, SURFACE_RUNTIME_UV_NAME}:
+            uv0 = layer
+            break
+    if uv0 is None:
+        uv0 = mesh.uv_layers.get(BIOME_UV_NAME)
+    if uv0 is None:
+        uv0 = mesh.uv_layers.new(name="SW_AuthoringUV")
 
     runtime_uv = mesh.uv_layers.get(SURFACE_RUNTIME_UV_NAME)
     if runtime_uv is not None and len(runtime_uv.data) != len(mesh.loops):
@@ -315,14 +318,17 @@ def _prepare_runtime_surface_uv(mesh):
         runtime_uv = mesh.uv_layers.new(name=SURFACE_RUNTIME_UV_NAME)
 
     for polygon in mesh.polygons:
-        sid = max(0, min(7, int(surface_id.data[polygon.index].value)))
-        encoded = ((sid + 0.5) / 8.0, 0.5)
+        source_id = max(0, min(SURFACE_LIMIT - 1, int(surface_ids.data[polygon.index].value)))
+        target_id = max(0, min(SURFACE_LIMIT - 1, int(target_ids.data[polygon.index].value)))
+        encoded = ((source_id + 0.5) / float(SURFACE_LIMIT),
+                   (target_id + 0.5) / float(SURFACE_LIMIT))
         for loop_index in polygon.loop_indices:
             runtime_uv.data[loop_index].uv = encoded
 
-    # UV in Godot = BiomePalette; UV2 = SurfaceRuntime.
-    _reorder_uv_layers_for_godot(mesh, (BIOME_UV_NAME, SURFACE_RUNTIME_UV_NAME))
-    mesh["swp_surface_runtime_uv_version"] = 1
+    uv0_name = uv0.name
+    _reorder_uv_layers_for_godot(mesh, (uv0_name, SURFACE_RUNTIME_UV_NAME))
+    _set_active_uv_layer(mesh, uv0_name)
+    mesh["swp_surface_runtime_uv_version"] = SURFACE_RUNTIME_VERSION
     mesh.update()
 
 
@@ -851,8 +857,8 @@ def _apply_bmesh_edit(obj, context, callback):
 
 
 def _ensure_mesh_world_data(mesh, settings):
-    _ensure_mesh_biome_layers(mesh, settings)
-    _ensure_mesh_surface_layers(mesh)
+    _ensure_surface_library(settings)
+    _ensure_surface_mesh_data(mesh, settings)
 
 
 def _create_base_planet_mesh(context, root, create_settings):
@@ -1163,7 +1169,19 @@ class SWP_BiomeEntry(bpy.types.PropertyGroup):
     )
 
 
+class SWP_SurfaceEntry(bpy.types.PropertyGroup):
+    name: StringProperty(name="Name", default="Surface")
+    source_path: StringProperty(name="Source Texture", default="", options={"HIDDEN"})
+    color: FloatVectorProperty(
+        name="Preview Colour", subtype="COLOR", size=4,
+        min=0.0, max=1.0, default=(0.5, 0.5, 0.5, 1.0)
+    )
+
+
 class SWP_WorldSettings(bpy.types.PropertyGroup):
+    surfaces: CollectionProperty(type=SWP_SurfaceEntry)
+    active_surface_index: IntProperty(name="Active Surface ID", default=0, min=0, max=63)
+    surface_transition_width: FloatProperty(name="Transition Width", description="Total width of an automatic transition in metres", default=20.0, min=0.01, max=10000.0, unit="LENGTH")
     biomes: CollectionProperty(type=SWP_BiomeEntry)
     active_biome_index: IntProperty(name="Source Biome", default=0, min=0)
     transition_target_index: IntProperty(name="Target Biome", default=1, min=0)
@@ -2141,9 +2159,692 @@ class SWP_PT_MainPanel(bpy.types.Panel):
 # -----------------------------------------------------------------------------
 
 
+
+
+# -----------------------------------------------------------------------------
+# SURFACE LIBRARY AND AUTOMATIC PAIRWISE TRANSITIONS
+# -----------------------------------------------------------------------------
+
+SURFACE_LIMIT = 64
+SURFACE_TARGET_ATTRIBUTE = "SW_SurfaceTargetID"
+SURFACE_BLEND_ATTRIBUTE = "SW_SurfaceBlend"
+SURFACE_PREVIEW_ATTRIBUTE = "SW_SurfacePreview"
+SURFACE_RUNTIME_VERSION = 2
+
+
+def _surface_default_color(index):
+    """Deterministic viewport-only colour for a surface library entry."""
+    hue = (int(index) * 0.618033988749895) % 1.0
+    r, g, b = colorsys.hsv_to_rgb(hue, 0.52, 0.86)
+    return (r, g, b, 1.0)
+
+
+def _ensure_surface_library(settings):
+    while len(settings.surfaces) < SURFACE_LIMIT:
+        index = len(settings.surfaces)
+        entry = settings.surfaces.add()
+        entry.name = f"Surface {index:02d}"
+        entry.source_path = f"assets/biome_textures/{index // 8:02d}/{index % 8:02d}.png"
+        entry.color = _surface_default_color(index)
+    return settings.surfaces
+
+
+def _surface_color(settings, surface_id):
+    surface_id = max(0, min(SURFACE_LIMIT - 1, int(surface_id)))
+    if len(settings.surfaces) <= surface_id:
+        return _surface_default_color(surface_id)
+    return tuple(float(v) for v in settings.surfaces[surface_id].color)
+
+
+def _migrate_legacy_biome_materials(mesh, settings, surface_ids, target_ids, blend, preview):
+    """Convert the old Biome x Surface pair into two global Surface IDs once.
+
+    Old layer = biome_id * 8 + legacy_surface_id. This keeps existing terrain
+    appearance and old biome gradients while removing biome as a runtime axis.
+    """
+    if int(mesh.get("swp_surface_schema_version", 0)) >= 1:
+        return
+
+    biome_uv = mesh.uv_layers.get(BIOME_UV_NAME)
+    valid_biome_uv = biome_uv is not None and len(biome_uv.data) == len(mesh.loops)
+    steps = _palette_steps(settings)
+
+    for polygon in mesh.polygons:
+        raw_surface_id = int(surface_ids.data[polygon.index].value)
+        if raw_surface_id >= 8:
+            # A value outside the old 0..7 range is already a global Surface ID.
+            source_id = max(0, min(SURFACE_LIMIT - 1, raw_surface_id))
+            target_id = source_id
+            corner_weights = {loop_index: 0.0 for loop_index in polygon.loop_indices}
+        elif valid_biome_uv and polygon.loop_indices:
+            decoded = {}
+            pair_counts = {}
+            for loop_index in polygon.loop_indices:
+                source_biome, target_biome, weight = _decode_biome_uv(
+                    biome_uv.data[loop_index].uv, steps
+                )
+                pair = (source_biome, target_biome)
+                decoded[loop_index] = (pair, weight)
+                pair_counts[pair] = pair_counts.get(pair, 0) + 1
+            legacy_pair = min(
+                pair_counts.keys(),
+                key=lambda pair: (-pair_counts[pair], pair[0], pair[1]),
+            )
+            legacy_source, legacy_target = legacy_pair
+            legacy_surface_id = max(0, min(7, raw_surface_id))
+            source_id = legacy_source * 8 + legacy_surface_id
+            target_id = legacy_target * 8 + legacy_surface_id
+            corner_weights = {
+                loop_index: (weight if pair == legacy_pair else 0.0)
+                for loop_index, (pair, weight) in decoded.items()
+            }
+        else:
+            source_id = max(0, min(SURFACE_LIMIT - 1, raw_surface_id))
+            target_id = source_id
+            corner_weights = {loop_index: 0.0 for loop_index in polygon.loop_indices}
+
+        surface_ids.data[polygon.index].value = source_id
+        target_ids.data[polygon.index].value = target_id
+        source_color = _surface_color(settings, source_id)
+        target_color = _surface_color(settings, target_id)
+        for loop_index in polygon.loop_indices:
+            weight = _clamp(corner_weights.get(loop_index, 0.0))
+            blend.data[loop_index].color = (weight, 0.0, 0.0, 1.0)
+            preview.data[loop_index].color = _mix_colors(source_color, target_color, weight)
+
+    mesh["swp_surface_schema_version"] = 1
+
+
+def _ensure_surface_mesh_data(mesh, settings):
+    """Ensure source IDs, generated target IDs and corner blend/preview data."""
+    surface_ids = _ensure_mesh_int_attribute(mesh, SURFACE_ID_ATTRIBUTE, "FACE", 0)
+    target_attr = mesh.attributes.get(SURFACE_TARGET_ATTRIBUTE)
+    target_was_missing = (
+        target_attr is None
+        or target_attr.domain != "FACE"
+        or target_attr.data_type != "INT"
+        or len(target_attr.data) != len(mesh.polygons)
+    )
+    target_ids = _ensure_mesh_int_attribute(
+        mesh, SURFACE_TARGET_ATTRIBUTE, "FACE", 0
+    )
+    blend_attr = mesh.color_attributes.get(SURFACE_BLEND_ATTRIBUTE)
+    blend_was_missing = (
+        blend_attr is None
+        or blend_attr.domain != "CORNER"
+        or blend_attr.data_type != "FLOAT_COLOR"
+        or len(blend_attr.data) != len(mesh.loops)
+    )
+    preview_attr = mesh.color_attributes.get(SURFACE_PREVIEW_ATTRIBUTE)
+    preview_was_missing = (
+        preview_attr is None
+        or preview_attr.domain != "CORNER"
+        or preview_attr.data_type != "FLOAT_COLOR"
+        or len(preview_attr.data) != len(mesh.loops)
+    )
+    blend = _ensure_mesh_color_attribute(
+        mesh, SURFACE_BLEND_ATTRIBUTE, "CORNER", (0.0, 0.0, 0.0, 1.0)
+    )
+    preview = _ensure_mesh_color_attribute(
+        mesh, SURFACE_PREVIEW_ATTRIBUTE, "CORNER", _surface_color(settings, 0)
+    )
+
+    for polygon in mesh.polygons:
+        source_id = max(0, min(SURFACE_LIMIT - 1, int(surface_ids.data[polygon.index].value)))
+        surface_ids.data[polygon.index].value = source_id
+        if target_was_missing:
+            target_ids.data[polygon.index].value = source_id
+        else:
+            target_ids.data[polygon.index].value = max(
+                0, min(SURFACE_LIMIT - 1, int(target_ids.data[polygon.index].value))
+            )
+        target_id = int(target_ids.data[polygon.index].value)
+        for loop_index in polygon.loop_indices:
+            if target_was_missing or blend_was_missing:
+                blend.data[loop_index].color = (0.0, 0.0, 0.0, 1.0)
+            if target_was_missing or preview_was_missing:
+                weight = float(blend.data[loop_index].color[0])
+                preview.data[loop_index].color = _mix_colors(
+                    _surface_color(settings, source_id),
+                    _surface_color(settings, target_id),
+                    weight,
+                )
+
+    _migrate_legacy_biome_materials(mesh, settings, surface_ids, target_ids, blend, preview)
+    mesh.update()
+    return surface_ids, target_ids, blend, preview
+
+
+def _prepare_runtime_surface_uv(mesh):
+    """Encode primary/target Surface IDs into Godot UV2, preserving UV0."""
+    surface_ids = _ensure_mesh_int_attribute(mesh, SURFACE_ID_ATTRIBUTE, "FACE", 0)
+    target_ids = _ensure_mesh_int_attribute(mesh, SURFACE_TARGET_ATTRIBUTE, "FACE", 0)
+
+    if len(surface_ids.data) != len(mesh.polygons) or len(target_ids.data) != len(mesh.polygons):
+        raise RuntimeError(f"Surface ID data is invalid on {mesh.name}.")
+
+    # UV0 is reserved for ordinary authoring/scatter masks. The old biome
+    # channel is deliberately not promoted to UV0 anymore.
+    uv0 = None
+    for layer in mesh.uv_layers:
+        if layer.name not in {BIOME_UV_NAME, SURFACE_RUNTIME_UV_NAME}:
+            uv0 = layer
+            break
+    if uv0 is None:
+        uv0 = mesh.uv_layers.get(BIOME_UV_NAME)
+    if uv0 is None:
+        uv0 = mesh.uv_layers.new(name="SW_AuthoringUV")
+
+    runtime_uv = mesh.uv_layers.get(SURFACE_RUNTIME_UV_NAME)
+    if runtime_uv is not None and len(runtime_uv.data) != len(mesh.loops):
+        mesh.uv_layers.remove(runtime_uv)
+        runtime_uv = None
+    if runtime_uv is None:
+        runtime_uv = mesh.uv_layers.new(name=SURFACE_RUNTIME_UV_NAME)
+
+    for polygon in mesh.polygons:
+        source_id = max(0, min(SURFACE_LIMIT - 1, int(surface_ids.data[polygon.index].value)))
+        target_id = max(0, min(SURFACE_LIMIT - 1, int(target_ids.data[polygon.index].value)))
+        encoded = ((source_id + 0.5) / float(SURFACE_LIMIT),
+                   (target_id + 0.5) / float(SURFACE_LIMIT))
+        for loop_index in polygon.loop_indices:
+            runtime_uv.data[loop_index].uv = encoded
+
+    uv0_name = uv0.name
+    _reorder_uv_layers_for_godot(mesh, (uv0_name, SURFACE_RUNTIME_UV_NAME))
+    _set_active_uv_layer(mesh, uv0_name)
+    mesh["swp_surface_runtime_uv_version"] = SURFACE_RUNTIME_VERSION
+    mesh.update()
+
+
+def _smoothstep01(value):
+    t = _clamp(value)
+    return t * t * (3.0 - 2.0 * t)
+
+
+def _generate_surface_transitions(obj, settings, transition_width):
+    """Generate symmetric vertex-colour transitions from topological adjacency.
+
+    Surface IDs remain face-level source data. For every pair of adjacent IDs,
+    distances are propagated only along edges belonging to the source material.
+    Both sides of a seam receive weight 0.5 at the seam, so A->B and B->A
+    evaluate to the same material there.
+    """
+    mesh = obj.data
+    _ensure_surface_library(settings)
+    surface_ids_attr = _ensure_mesh_int_attribute(mesh, SURFACE_ID_ATTRIBUTE, "FACE", 0)
+    target_ids_attr = _ensure_mesh_int_attribute(mesh, SURFACE_TARGET_ATTRIBUTE, "FACE", 0)
+    blend_attr = _ensure_mesh_color_attribute(
+        mesh, SURFACE_BLEND_ATTRIBUTE, "CORNER", (0.0, 0.0, 0.0, 1.0)
+    )
+    preview_attr = _ensure_mesh_color_attribute(
+        mesh, SURFACE_PREVIEW_ATTRIBUTE, "CORNER", _surface_color(settings, 0)
+    )
+
+    if not mesh.polygons:
+        return 0, 0
+
+    half_width = max(float(transition_width) * 0.5, 1.0e-5)
+    scene = bpy.context.scene
+    unit_scale = max(float(scene.unit_settings.scale_length), 1.0e-8) if scene else 1.0
+    world_positions = [obj.matrix_world @ vertex.co for vertex in mesh.vertices]
+    face_ids = [
+        max(0, min(SURFACE_LIMIT - 1, int(surface_ids_attr.data[p.index].value)))
+        for p in mesh.polygons
+    ]
+
+    edge_faces = {}
+    graph_by_surface = {}
+    for polygon in mesh.polygons:
+        source_id = face_ids[polygon.index]
+        graph = graph_by_surface.setdefault(source_id, {})
+        for edge in polygon.edge_keys:
+            a, b = int(edge[0]), int(edge[1])
+            key = (a, b) if a < b else (b, a)
+            edge_faces.setdefault(key, set()).add(polygon.index)
+            if key not in graph:
+                length = (world_positions[a] - world_positions[b]).length * unit_scale
+                graph[key] = length
+
+    # Multi-source boundary propagation. One Dijkstra run per primary Surface ID
+    # is enough, even when that material borders several other IDs.
+    seeds_by_source = {}
+    boundary_edge_count = 0
+    for edge, incident_faces in edge_faces.items():
+        if len(incident_faces) < 2:
+            continue
+        ids_here = sorted({face_ids[index] for index in incident_faces})
+        if len(ids_here) < 2:
+            continue
+        boundary_edge_count += 1
+        for source_id in ids_here:
+            target_ids = [value for value in ids_here if value != source_id]
+            for vertex_index in edge:
+                vertex_seeds = seeds_by_source.setdefault(source_id, {})
+                vertex_seeds.setdefault(vertex_index, set()).update(target_ids)
+
+    if not seeds_by_source:
+        for polygon in mesh.polygons:
+            sid = face_ids[polygon.index]
+            target_ids_attr.data[polygon.index].value = sid
+            for loop_index in polygon.loop_indices:
+                blend_attr.data[loop_index].color = (0.0, 0.0, 0.0, 1.0)
+                preview_attr.data[loop_index].color = _surface_color(settings, sid)
+        mesh.update()
+        return 0, 0
+
+    # Reconstitute adjacency lists, deduplicated per surface ID.
+    adjacency_by_surface = {}
+    for source_id, edge_lengths in graph_by_surface.items():
+        adjacency = {}
+        for (a, b), length in edge_lengths.items():
+            adjacency.setdefault(a, []).append((b, length))
+            adjacency.setdefault(b, []).append((a, length))
+        adjacency_by_surface[source_id] = adjacency
+
+    distances_by_source = {}
+    nearest_target_by_source = {}
+    for source_id, vertex_seeds in seeds_by_source.items():
+        adjacency = adjacency_by_surface.get(source_id, {})
+        distances = {}
+        nearest_targets = {}
+        queue = []
+        for vertex_index, target_set in vertex_seeds.items():
+            # Equal-distance ties are resolved by ID for deterministic output.
+            target_id = min(target_set)
+            distances[vertex_index] = 0.0
+            nearest_targets[vertex_index] = target_id
+            heapq.heappush(queue, (0.0, target_id, vertex_index))
+        while queue:
+            distance, target_id, vertex_index = heapq.heappop(queue)
+            if distance != distances.get(vertex_index) or target_id != nearest_targets.get(vertex_index):
+                continue
+            if distance > half_width:
+                continue
+            for neighbor, edge_length in adjacency.get(vertex_index, ()):
+                next_distance = distance + edge_length
+                if next_distance > half_width:
+                    continue
+                old_distance = distances.get(neighbor, float("inf"))
+                old_target = nearest_targets.get(neighbor, SURFACE_LIMIT)
+                is_better = (
+                    next_distance + 1.0e-9 < old_distance
+                    or (abs(next_distance - old_distance) <= 1.0e-9 and target_id < old_target)
+                )
+                if is_better:
+                    distances[neighbor] = next_distance
+                    nearest_targets[neighbor] = target_id
+                    heapq.heappush(queue, (next_distance, target_id, neighbor))
+        distances_by_source[source_id] = distances
+        nearest_target_by_source[source_id] = nearest_targets
+
+    changed_faces = 0
+    for polygon in mesh.polygons:
+        source_id = face_ids[polygon.index]
+        distances = distances_by_source.get(source_id, {})
+        nearest_targets = nearest_target_by_source.get(source_id, {})
+        candidates = [
+            (distances[vertex_index], nearest_targets[vertex_index])
+            for vertex_index in polygon.vertices
+            if vertex_index in distances
+        ]
+
+        if candidates:
+            min_distance, target_id = min(candidates, key=lambda item: (item[0], item[1]))
+            if min_distance <= half_width:
+                changed_faces += 1
+            else:
+                target_id = source_id
+        else:
+            target_id = source_id
+
+        target_ids_attr.data[polygon.index].value = target_id
+        source_color = _surface_color(settings, source_id)
+        target_color = _surface_color(settings, target_id)
+        for loop_index in polygon.loop_indices:
+            vertex_index = mesh.loops[loop_index].vertex_index
+            distance = distances.get(vertex_index, half_width)
+            vertex_target = nearest_targets.get(vertex_index, source_id)
+            if target_id == source_id or vertex_target != target_id:
+                weight = 0.0
+            else:
+                weight = 0.5 * (1.0 - _smoothstep01(distance / half_width))
+            blend_attr.data[loop_index].color = (weight, 0.0, 0.0, 1.0)
+            preview_attr.data[loop_index].color = _mix_colors(source_color, target_color, weight)
+
+    mesh.update()
+    return changed_faces, boundary_edge_count
+
+
+class SWP_OT_InitializeSurfaceLibrary(bpy.types.Operator):
+    bl_idname = "swp.initialize_surface_library"
+    bl_label = "Initialize 64 Surface IDs"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        root = find_world_root(context)
+        settings = get_world_settings(root)
+        if settings is None:
+            self.report({"ERROR"}, "SphereWorld settings not found")
+            return {"CANCELLED"}
+        _ensure_surface_library(settings)
+        root["swp_surface_schema_version"] = 1
+        self.report({"INFO"}, "Initialized 64 global Surface IDs")
+        return {"FINISHED"}
+
+
+class SWP_UL_SurfaceLibrary(bpy.types.UIList):
+    bl_idname = "SWP_UL_surface_library"
+
+    def draw_item(self, context, layout, data, item, icon, active_data, active_propname, index, flt_flag=0):
+        if self.layout_type in {"DEFAULT", "COMPACT"}:
+            row = layout.row(align=True)
+            row.prop(item, "color", text="")
+            row.label(text=f"{index:02d}")
+            row.prop(item, "name", text="", emboss=False)
+        elif self.layout_type == "GRID":
+            layout.alignment = "CENTER"
+            layout.prop(item, "color", text="")
+
+
+class SWP_OT_AssignSurfaceMaterial(bpy.types.Operator):
+    bl_idname = "swp.assign_surface_material"
+    bl_label = "Assign Surface to Faces"
+    bl_description = "Assign the selected Surface ID to selected faces, or the whole mesh in Object Mode"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        obj = context.active_object
+        return obj is not None and obj.type == "MESH" and find_world_root_from_object(obj) is not None and context.mode in {"OBJECT", "EDIT_MESH"}
+
+    def execute(self, context):
+        obj = context.active_object
+        settings = get_world_settings(find_world_root_from_object(obj))
+        _ensure_surface_library(settings)
+        was_edit_mode = context.mode == "EDIT_MESH"
+        surface_id = max(0, min(SURFACE_LIMIT - 1, int(settings.active_surface_index)))
+        color = _surface_color(settings, surface_id)
+
+        def edit(bm):
+            id_layer = _ensure_bmesh_face_int(bm, SURFACE_ID_ATTRIBUTE)
+            target_layer = _ensure_bmesh_face_int(bm, SURFACE_TARGET_ATTRIBUTE)
+            blend_layer = _ensure_bmesh_float_color(bm, SURFACE_BLEND_ATTRIBUTE)
+            preview_layer = _ensure_bmesh_float_color(bm, SURFACE_PREVIEW_ATTRIBUTE)
+            faces = [face for face in bm.faces if face.select] if was_edit_mode else list(bm.faces)
+            for face in faces:
+                face[id_layer] = surface_id
+                face[target_layer] = surface_id
+                for loop in face.loops:
+                    loop[blend_layer] = (0.0, 0.0, 0.0, 1.0)
+                    loop[preview_layer] = color
+            return len(faces)
+
+        try:
+            if was_edit_mode:
+                bpy.ops.object.mode_set(mode="OBJECT")
+            _ensure_surface_mesh_data(obj.data, settings)
+            if was_edit_mode:
+                bpy.ops.object.mode_set(mode="EDIT")
+            count = _apply_bmesh_edit(obj, context, edit)
+            if count == 0:
+                self.report({"WARNING"}, "No faces selected")
+                return {"CANCELLED"}
+            obj.data["swp_surface_schema_version"] = 1
+            _set_active_color_attribute(obj.data, SURFACE_PREVIEW_ATTRIBUTE)
+            _enable_vertex_color_view(context)
+        except Exception as exc:
+            self.report({"ERROR"}, f"Could not assign Surface ID: {exc}")
+            return {"CANCELLED"}
+
+        self.report({"INFO"}, f"Assigned Surface {surface_id:02d} to {count} face(s)")
+        return {"FINISHED"}
+
+
+class SWP_OT_GenerateSurfaceTransitions(bpy.types.Operator):
+    bl_idname = "swp.generate_surface_transitions"
+    bl_label = "Generate Automatic Transitions"
+    bl_description = "Build pairwise material blends across adjacent Surface IDs using mesh connectivity"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        obj = context.active_object
+        return obj is not None and obj.type == "MESH" and context.mode == "OBJECT" and find_world_root_from_object(obj) is not None
+
+    def execute(self, context):
+        obj = context.active_object
+        settings = get_world_settings(find_world_root_from_object(obj))
+        _ensure_surface_library(settings)
+        width = max(0.01, float(settings.surface_transition_width))
+        try:
+            _ensure_surface_mesh_data(obj.data, settings)
+            changed_faces, boundary_edges = _generate_surface_transitions(obj, settings, width)
+            _set_active_color_attribute(obj.data, SURFACE_PREVIEW_ATTRIBUTE)
+            _enable_vertex_color_view(context)
+        except Exception as exc:
+            self.report({"ERROR"}, f"Transition generation failed: {exc}")
+            return {"CANCELLED"}
+
+        if boundary_edges == 0:
+            self.report({"WARNING"}, "No adjacent faces with different Surface IDs were found")
+        else:
+            self.report({"INFO"}, f"Generated {changed_faces} transition faces from {boundary_edges} boundary edges")
+        return {"FINISHED"}
+
+
+class SWP_OT_ClearSurfaceTransitions(bpy.types.Operator):
+    bl_idname = "swp.clear_surface_transitions"
+    bl_label = "Clear Transitions"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        obj = context.active_object
+        return obj is not None and obj.type == "MESH" and context.mode == "OBJECT" and find_world_root_from_object(obj) is not None
+
+    def execute(self, context):
+        obj = context.active_object
+        settings = get_world_settings(find_world_root_from_object(obj))
+        _ensure_surface_library(settings)
+        ids, targets, blend, preview = _ensure_surface_mesh_data(obj.data, settings)
+        for polygon in obj.data.polygons:
+            sid = max(0, min(SURFACE_LIMIT - 1, int(ids.data[polygon.index].value)))
+            targets.data[polygon.index].value = sid
+            color = _surface_color(settings, sid)
+            for loop_index in polygon.loop_indices:
+                blend.data[loop_index].color = (0.0, 0.0, 0.0, 1.0)
+                preview.data[loop_index].color = color
+        obj.data.update()
+        _set_active_color_attribute(obj.data, SURFACE_PREVIEW_ATTRIBUTE)
+        _enable_vertex_color_view(context)
+        self.report({"INFO"}, "Cleared transition data")
+        return {"FINISHED"}
+
+
+class SWP_OT_PreviewSurfaceData(bpy.types.Operator):
+    bl_idname = "swp.preview_surface_data"
+    bl_label = "Preview Surface Data"
+    bl_options = {"REGISTER", "UNDO"}
+
+    mode: EnumProperty(
+        name="Preview",
+        items=(("IDS", "Surface IDs", "Show the authoring Surface ID colours"),
+               ("BLEND", "Blend Weights", "Show the exported blend weight in red")),
+        default="IDS",
+    )
+
+    def execute(self, context):
+        obj = context.active_object
+        if obj is None or obj.type != "MESH":
+            self.report({"ERROR"}, "Select a SphereWorld mesh")
+            return {"CANCELLED"}
+        name = SURFACE_PREVIEW_ATTRIBUTE if self.mode == "IDS" else SURFACE_BLEND_ATTRIBUTE
+        attr = obj.data.color_attributes.get(name)
+        if attr is None:
+            self.report({"ERROR"}, f"Missing attribute {name}; initialize or assign Surface IDs first")
+            return {"CANCELLED"}
+        _set_active_color_attribute(obj.data, name)
+        _enable_vertex_color_view(context)
+        self.report({"INFO"}, f"Showing {self.mode.lower()} preview")
+        return {"FINISHED"}
+
+
+class SWP_OT_PaintSurfaceBlend(bpy.types.Operator):
+    bl_idname = "swp.paint_surface_blend"
+    bl_label = "Paint Blend Weights"
+    bl_description = "Enter Vertex Paint with SW_SurfaceBlend active; paint the red channel from 0 to 1"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        obj = context.active_object
+        return obj is not None and obj.type == "MESH" and context.mode == "OBJECT" and find_world_root_from_object(obj) is not None
+
+    def execute(self, context):
+        obj = context.active_object
+        settings = get_world_settings(find_world_root_from_object(obj))
+        _ensure_surface_mesh_data(obj.data, settings)
+        _set_active_color_attribute(obj.data, SURFACE_BLEND_ATTRIBUTE)
+        _enable_vertex_color_view(context)
+        try:
+            bpy.ops.object.mode_set(mode="VERTEX_PAINT")
+        except Exception as exc:
+            self.report({"ERROR"}, f"Could not enter Vertex Paint: {exc}")
+            return {"CANCELLED"}
+        self.report({"INFO"}, "Paint the red channel: 0 = primary, 1 = target")
+        return {"FINISHED"}
+
+
+class SWP_OT_PrepareSurfaceExport(bpy.types.Operator):
+    bl_idname = "swp.prepare_surface_export"
+    bl_label = "Prepare Surface Data for Godot"
+    bl_description = "Export UV0 unchanged, UV2 as primary/target Surface IDs, and COLOR0 as blend weight"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        return context.mode == "OBJECT" and find_world_root(context) is not None
+
+    def execute(self, context):
+        root = find_world_root(context)
+        settings = get_world_settings(root)
+        meshes = get_world_mesh_objects(root)
+        if not meshes:
+            self.report({"ERROR"}, "World has no mesh objects")
+            return {"CANCELLED"}
+        try:
+            _ensure_surface_library(settings)
+            for obj in meshes:
+                _ensure_surface_mesh_data(obj.data, settings)
+                _prepare_runtime_surface_uv(obj.data)
+                _set_active_color_attribute(obj.data, SURFACE_BLEND_ATTRIBUTE)
+            root["swp_surface_schema_version"] = 1
+            root["swp_export_prepared"] = True
+            root["swp_export_prepare_timestamp"] = datetime.now().astimezone().isoformat(timespec="seconds")
+        except Exception as exc:
+            self.report({"ERROR"}, f"Surface export preparation failed: {exc}")
+            return {"CANCELLED"}
+        _select_only(context, meshes, meshes[0])
+        self.report({"INFO"}, f"Prepared {len(meshes)} mesh(es): UV0=authoring, UV2=Surface IDs, COLOR0=blend")
+        return {"FINISHED"}
+
+
+class SWP_PT_SurfaceWorkflowPanel(bpy.types.Panel):
+    bl_label = "SphereWorld"
+    bl_idname = "SWP_PT_surface_workflow"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "SphereWorld"
+
+    def draw(self, context):
+        layout = self.layout
+        root = find_world_root(context)
+        if root is None:
+            create = layout.box()
+            create.label(text="Create or organize the world", icon="MESH_ICOSPHERE")
+            scene_settings = getattr(context.scene, "swp_create_settings", None)
+            if scene_settings is not None:
+                create.prop(scene_settings, "planet_radius")
+                create.prop(scene_settings, "icosphere_subdivisions")
+                create.prop(scene_settings, "inward_normals")
+                create.prop(scene_settings, "smooth_shading")
+                create.prop(scene_settings, "use_cursor_location")
+            create.operator("swp.create_planet", text="Create Planet", icon="ADD")
+            create.operator("swp.create_world", text="Create World from Selection", icon="OUTLINER_COLLECTION")
+            return
+
+        settings = get_world_settings(root)
+        if settings is None:
+            layout.label(text="SphereWorld settings are unavailable", icon="ERROR")
+            return
+
+        world = layout.box()
+        world.label(text=f"World: {root.name}", icon="WORLD")
+        world.label(text=f"Mesh objects: {len(get_world_mesh_objects(root))}")
+        row = world.row(align=True)
+        row.operator("swp.add_selected_meshes", text="Add Selected", icon="ADD")
+        row.operator("swp.analyze_world", text="Analyze", icon="TRACKING")
+
+        library = layout.box()
+        library.label(text="1. Surface Library", icon="MATERIAL")
+        if len(settings.surfaces) < SURFACE_LIMIT:
+            library.label(text=f"Library contains {len(settings.surfaces)} / {SURFACE_LIMIT} IDs")
+            library.operator("swp.initialize_surface_library", text="Initialize 64 Surface IDs", icon="ADD")
+        else:
+            library.template_list(
+                "SWP_UL_surface_library", "", settings, "surfaces",
+                settings, "active_surface_index", rows=6
+            )
+            index = max(0, min(int(settings.active_surface_index), SURFACE_LIMIT - 1))
+            entry = settings.surfaces[index]
+            library.label(text=f"Texture array layer / Surface ID: {index}")
+            library.label(text=f"Source: {entry.source_path}")
+            library.prop(entry, "name", text="Name")
+            library.prop(entry, "color", text="Viewport colour")
+
+        assign = layout.box()
+        assign.label(text="2. Assign", icon="FACESEL")
+        assign.label(text="Edit Mode: selected faces. Object Mode: whole mesh.")
+        assign.operator("swp.assign_surface_material", text="Assign Active Surface", icon="CHECKMARK")
+
+        blend = layout.box()
+        blend.label(text="3. Material Transitions", icon="MOD_VERTEX_WEIGHT")
+        blend.label(text="Object Mode; recalculates the active mesh only.")
+        blend.prop(settings, "surface_transition_width", text="Total width (m)")
+        blend.operator("swp.generate_surface_transitions", text="Generate from Adjacent IDs", icon="AUTOMERGE_ON")
+        blend.operator("swp.clear_surface_transitions", text="Clear Transitions", icon="X")
+        row = blend.row(align=True)
+        op = row.operator("swp.preview_surface_data", text="Preview IDs")
+        op.mode = "IDS"
+        op = row.operator("swp.preview_surface_data", text="Preview Weights")
+        op.mode = "BLEND"
+        blend.operator("swp.paint_surface_blend", text="Paint Blend Weights", icon="BRUSH_DATA")
+        blend.label(text="Red channel: 0 = primary, 1 = target; brush brightness sets the value.")
+
+        export = layout.box()
+        export.label(text="4. Godot Export", icon="EXPORT")
+        export.operator("swp.prepare_surface_export", text="Prepare for Godot Export", icon="EXPORT")
+        row = export.row(align=True)
+        row.operator("swp.add_collision_suffix", text="Add -col")
+        row.operator("swp.remove_collision_suffix", text="Remove -col")
+        export.label(text="UV0 is preserved. UV2 stores two Surface IDs; COLOR0 stores blend weight.")
+        export.label(text="glTF export: Vertex Colors = Active (SW_SurfaceBlend -> COLOR0).", icon="INFO")
+
+        analysis = layout.box()
+        analysis.label(text="World Geometry", icon="MESH_DATA")
+        if "swp_analysis_area_m2" in root:
+            analysis.label(text=f"Surface area: {_format_area(float(root.get('swp_analysis_area_m2', 0.0)))}")
+            analysis.label(text=f"Triangles: {int(root.get('swp_analysis_triangle_count', 0)):,}")
+        else:
+            analysis.label(text="Run Analyze to inspect mesh density.")
+        analysis.operator("swp.show_analysis_report", text="Write Analysis Report", icon="TEXT")
+
+
 CLASSES = (
     SWP_CreateSettings,
-    SWP_BiomeEntry,
+    SWP_BiomeEntry,  # legacy saved-setting type; no biome workflow is exposed
+    SWP_SurfaceEntry,
     SWP_WorldSettings,
     SWP_OT_CreatePlanet,
     SWP_OT_AddBasePlanetMesh,
@@ -2151,82 +2852,161 @@ CLASSES = (
     SWP_OT_AddSelectedMeshes,
     SWP_OT_AnalyzeWorld,
     SWP_OT_ShowAnalysisReport,
-    SWP_OT_AddBiome,
-    SWP_OT_RemoveBiome,
-    SWP_OT_GenerateBiomeMatrix,
-    SWP_OT_LoadReferencePalette,
-    SWP_OT_SampleBiomeColor,
-    SWP_OT_AssignBiome,
-    SWP_OT_AssignBiomeTransition,
-    SWP_OT_RefreshBiomePreview,
-    SWP_OT_SelectBiomeFaces,
-    SWP_OT_AssignSurfaceID,
-    SWP_OT_ApplySurfaceTint,
-    SWP_OT_ShowColorAttribute,
-    SWP_OT_PaintSurfaceMask,
-    SWP_OT_PrepareExport,
+    SWP_OT_InitializeSurfaceLibrary,
+    SWP_OT_AssignSurfaceMaterial,
+    SWP_OT_GenerateSurfaceTransitions,
+    SWP_OT_ClearSurfaceTransitions,
+    SWP_OT_PreviewSurfaceData,
+    SWP_OT_PaintSurfaceBlend,
+    SWP_OT_PrepareSurfaceExport,
     SWP_OT_AddCollisionSuffix,
     SWP_OT_RemoveCollisionSuffix,
-    SWP_UL_Biomes,
-    SWP_PT_MainPanel,
+    SWP_UL_SurfaceLibrary,
+    SWP_PT_SurfaceWorkflowPanel,
+)
+
+
+def _remove_swp_rna_properties():
+    """Remove SphereWorld RNA properties before replacing their PropertyGroups."""
+    for prop_name, owner in (
+        ("swp_create_settings", bpy.types.Scene),
+        ("swp_world_settings", bpy.types.Object),
+        ("swp_exclude_from_area", bpy.types.Object),
+    ):
+        if hasattr(owner, prop_name):
+            delattr(owner, prop_name)
+
+
+def _unregister_class_names(class_names, *, strict):
+    """Unregister classes left by this or an older SphereWorld version."""
+    for class_name in class_names:
+        registered_cls = getattr(bpy.types, class_name, None)
+        if registered_cls is None:
+            continue
+        try:
+            bpy.utils.unregister_class(registered_cls)
+        except Exception as exc:
+            message = f"Could not unregister stale SphereWorld class {class_name}: {exc}"
+            if strict:
+                raise RuntimeError(message) from exc
+            print(f"[SphereWorld] WARNING: {message}")
+
+
+LEGACY_CLASS_NAMES = (
+    # UI and operators from the biome-first 1.1.x workflow.
+    "SWP_PT_MainPanel",
+    "SWP_UL_Biomes",
+    "SWP_OT_AddBiome",
+    "SWP_OT_RemoveBiome",
+    "SWP_OT_GenerateBiomeMatrix",
+    "SWP_OT_LoadReferencePalette",
+    "SWP_OT_SampleBiomeColor",
+    "SWP_OT_AssignBiome",
+    "SWP_OT_AssignBiomeTransition",
+    "SWP_OT_RefreshBiomePreview",
+    "SWP_OT_SelectBiomeFaces",
+    "SWP_OT_AssignSurfaceID",
+    "SWP_OT_ApplySurfaceTint",
+    "SWP_OT_ShowColorAttribute",
+    "SWP_OT_PaintSurfaceMask",
+    "SWP_OT_PrepareExport",
 )
 
 
 def register():
-    # Cleanly replace stale registrations if the script is re-run from Text Editor.
-    for prop_name, owner in (
-        ("swp_create_settings", bpy.types.Scene),
-        ("swp_world_settings", bpy.types.Object),
-        ("swp_exclude_from_area", bpy.types.Object),
-    ):
-        if hasattr(owner, prop_name):
-            delattr(owner, prop_name)
+    """Register SphereWorld classes and RNA properties as one checked operation."""
+    _remove_swp_rna_properties()
 
-    for cls in reversed(CLASSES):
-        registered_cls = getattr(bpy.types, cls.__name__, None)
-        if registered_cls is not None:
+    # Remove currently registered classes in dependency-safe reverse order,
+    # followed by UI/operator classes left by the old biome-first interface.
+    class_names = [cls.__name__ for cls in reversed(CLASSES)]
+    class_names.extend(LEGACY_CLASS_NAMES)
+    _unregister_class_names(class_names, strict=True)
+
+    registered_classes = []
+    try:
+        for cls in CLASSES:
+            bpy.utils.register_class(cls)
+            registered_classes.append(cls)
+
+        bpy.types.Scene.swp_create_settings = PointerProperty(type=SWP_CreateSettings)
+        bpy.types.Object.swp_world_settings = PointerProperty(type=SWP_WorldSettings)
+        bpy.types.Object.swp_exclude_from_area = BoolProperty(
+            name="Exclude from Area Analysis",
+            description="Exclude this mesh from SphereWorld surface-area calculations",
+            default=False,
+        )
+
+        # Fail at registration time with a useful message, rather than much later
+        # when the user presses Create Planet and gets a missing Scene attribute.
+        missing_properties = [
+            f"{owner.__name__}.{prop_name}"
+            for owner, prop_name in (
+                (bpy.types.Scene, "swp_create_settings"),
+                (bpy.types.Object, "swp_world_settings"),
+                (bpy.types.Object, "swp_exclude_from_area"),
+            )
+            if not hasattr(owner, prop_name)
+        ]
+        if missing_properties:
+            raise RuntimeError(
+                "SphereWorld RNA properties were not registered: "
+                + ", ".join(missing_properties)
+            )
+
+        if not bpy.app.timers.is_registered(_paint_commit_timer):
+            bpy.app.timers.register(
+                _paint_commit_timer, first_interval=0.25, persistent=True
+            )
+
+    except Exception as exc:
+        # Roll back a partial registration so Blender is not left with a half-
+        # installed addon and an absent Scene.swp_create_settings property.
+        try:
+            _remove_swp_rna_properties()
+        except Exception as cleanup_exc:
+            print(f"[SphereWorld] Registration cleanup warning: {cleanup_exc}")
+        for cls in reversed(registered_classes):
             try:
-                bpy.utils.unregister_class(registered_cls)
-            except Exception:
-                pass
+                bpy.utils.unregister_class(cls)
+            except Exception as cleanup_exc:
+                print(
+                    f"[SphereWorld] Class cleanup warning for {cls.__name__}: "
+                    f"{cleanup_exc}"
+                )
+        raise RuntimeError(
+            f"SphereWorld {bl_info['version']} registration failed: "
+            f"{type(exc).__name__}: {exc}"
+        ) from exc
 
-    for cls in CLASSES:
-        bpy.utils.register_class(cls)
-
-    bpy.types.Scene.swp_create_settings = PointerProperty(type=SWP_CreateSettings)
-    bpy.types.Object.swp_world_settings = PointerProperty(type=SWP_WorldSettings)
-    bpy.types.Object.swp_exclude_from_area = BoolProperty(
-        name="Exclude from Area Analysis",
-        description="Exclude this mesh from SphereWorld surface-area calculations",
-        default=False,
-    )
-    if not bpy.app.timers.is_registered(_paint_commit_timer):
-        bpy.app.timers.register(_paint_commit_timer, first_interval=0.25, persistent=True)
+    print(f"[SphereWorld] Registered version {bl_info['version']} successfully.")
 
 
 def unregister():
     global _paint_session
+
     if _paint_session is not None:
         painted_obj = bpy.data.objects.get(_paint_session.get("object_name", ""))
         if painted_obj is not None:
-            _finish_mask_paint(painted_obj)
+            try:
+                _finish_mask_paint(painted_obj)
+            except Exception as exc:
+                print(f"[SphereWorld] Paint-session cleanup warning: {exc}")
     _paint_session = None
+
     if bpy.app.timers.is_registered(_paint_commit_timer):
         bpy.app.timers.unregister(_paint_commit_timer)
-    for prop_name, owner in (
-        ("swp_create_settings", bpy.types.Scene),
-        ("swp_world_settings", bpy.types.Object),
-        ("swp_exclude_from_area", bpy.types.Object),
-    ):
-        if hasattr(owner, prop_name):
-            delattr(owner, prop_name)
-    for cls in reversed(CLASSES):
-        registered_cls = getattr(bpy.types, cls.__name__, None)
-        if registered_cls is not None:
-            try:
-                bpy.utils.unregister_class(registered_cls)
-            except Exception:
-                pass
+
+    try:
+        _remove_swp_rna_properties()
+    except Exception as exc:
+        print(f"[SphereWorld] RNA property cleanup warning: {exc}")
+
+    class_names = [cls.__name__ for cls in reversed(CLASSES)]
+    class_names.extend(LEGACY_CLASS_NAMES)
+    _unregister_class_names(class_names, strict=False)
+
+
 
 
 if __name__ == "__main__":
