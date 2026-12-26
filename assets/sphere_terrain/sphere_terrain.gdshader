@@ -1,129 +1,120 @@
 shader_type spatial;
 render_mode world_vertex_coords;
 
-// === МАСКИ ===
-uniform sampler2D masks_01 : source_color;
-uniform sampler2D masks_02 : source_color;
+// SphereWorld terrain shader.
+// Terrain textures are sampled in world space with triplanar projection.
+// UV coordinates are intentionally not used for terrain mapping.
 
-// === ГРУППА 1: Базовый ландшафт (masks_01) ===
-uniform sampler2D grass_tex : source_color, filter_nearest;
-uniform sampler2D grass_mud_tex : source_color, filter_nearest;
-uniform sampler2D mud_tex : source_color, filter_nearest;
-uniform sampler2D road_tex : source_color, filter_nearest;
+uniform sampler2D grass_tex : source_color, filter_nearest, repeat_enable;
+uniform sampler2D rock_tex : source_color, filter_nearest, repeat_enable;
+uniform sampler2D dirt_tex : source_color, filter_nearest, repeat_enable;
+uniform sampler2D sand_tex : source_color, filter_nearest, repeat_enable;
+uniform sampler2D snow_tex : source_color, filter_nearest, repeat_enable;
 
-// === ГРУППА 2: Сезонные эффекты (masks_02) ===
-uniform sampler2D snow_ground_tex : source_color, filter_nearest;
-uniform sampler2D snow_tex : source_color, filter_nearest;
-uniform sampler2D swamp_tex : source_color, filter_nearest;
+// One COLOR_0 / COLOR attribute stores the four painted weights:
+// R = Grass, G = Rock, B = Dirt, A = Sand.
+// If all channels are zero, grass is used as a safe fallback.
 
-// === НАСТРОЙКИ ===
-uniform float tiling : hint_range(0.1, 2400, 0.1) = 10.0;
-uniform float far_tiling_scale : hint_range(0.05, 0.5, 0.01) = 0.18;
-uniform float detail_fade_start : hint_range(10.0, 300.0, 5.0) = 45.0;
-uniform float detail_fade_end : hint_range(50.0, 800.0, 10.0) = 220.0;
-uniform float anti_tiling_strength : hint_range(0.0, 1.0, 0.05) = 1.0;
+uniform float world_texture_scale : hint_range(0.001, 4.0, 0.001) = 0.28;
+uniform float triplanar_sharpness : hint_range(1.0, 16.0, 0.1) = 4.0;
 
-varying vec3 v_world_pos;
+uniform vec3 planet_center = vec3(0.0, 0.0, 0.0);
+uniform float planet_radius : hint_range(1.0, 100000.0, 1.0) = 1000.0;
+
+// Automatic snow coverage. Snow appears near the poles and at high elevation.
+uniform bool enable_snow = true;
+uniform float snow_latitude_start : hint_range(0.0, 1.0, 0.01) = 0.72;
+uniform float snow_latitude_end : hint_range(0.0, 1.0, 0.01) = 0.90;
+uniform float snow_altitude_start : hint_range(-1000.0, 10000.0, 1.0) = 45.0;
+uniform float snow_altitude_end : hint_range(-1000.0, 10000.0, 1.0) = 90.0;
+uniform float snow_pole_strength : hint_range(0.0, 1.0, 0.01) = 0.9;
+uniform float snow_altitude_strength : hint_range(0.0, 1.0, 0.01) = 0.75;
+uniform float snow_slope_reduction : hint_range(0.0, 1.0, 0.01) = 0.65;
+
+uniform float grass_roughness : hint_range(0.0, 1.0, 0.01) = 0.92;
+uniform float rock_roughness : hint_range(0.0, 1.0, 0.01) = 0.78;
+uniform float dirt_roughness : hint_range(0.0, 1.0, 0.01) = 0.88;
+uniform float sand_roughness : hint_range(0.0, 1.0, 0.01) = 0.84;
+uniform float snow_roughness : hint_range(0.0, 1.0, 0.01) = 0.96;
+uniform float specular_amount : hint_range(0.0, 1.0, 0.01) = 0.16;
+
+varying vec3 v_world_position;
+varying vec3 v_world_normal;
 
 void vertex() {
-	v_world_pos = VERTEX;
+	// world_vertex_coords makes VERTEX and NORMAL world-space in vertex().
+	v_world_position = VERTEX;
+	v_world_normal = normalize(NORMAL);
 }
 
-vec2 hash22(vec2 p) {
-	vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
-	p3 += dot(p3, p3.yzx + 33.33);
-	return fract((p3.xx + p3.yz) * p3.zy);
-}
+vec3 triplanar_sample(sampler2D tex, vec3 world_position, vec3 world_normal) {
+	vec3 n = normalize(world_normal);
+	vec3 weights = pow(abs(n), vec3(max(triplanar_sharpness, 0.001)));
+	weights /= max(weights.x + weights.y + weights.z, 0.00001);
 
-// Поворот UV на кратные 90 градусов сохраняет чёткость пикселей (filter_nearest)
-vec2 rotate_uv_90(vec2 uv, float h) {
-	vec2 c = uv - 0.5;
-	if (h < 0.25) return uv;
-	if (h < 0.50) return vec2(-c.y, c.x) + 0.5;
-	if (h < 0.75) return vec2(-c.x, -c.y) + 0.5;
-	return vec2(c.y, -c.x) + 0.5;
-}
+	// All projections use the same world-space origin and scale.
+	// Therefore neighboring chunks and the six former cube-net faces agree.
+	vec2 uv_x = world_position.zy * world_texture_scale;
+	vec2 uv_y = world_position.xz * world_texture_scale;
+	vec2 uv_z = world_position.xy * world_texture_scale;
 
-// Стохастическое смешивание двух перекрывающихся слоёв тайлов (убирает регулярную сетку)
-vec3 sample_stochastic(sampler2D tex, vec2 uv) {
-	if (anti_tiling_strength <= 0.01) {
-		return texture(tex, uv).rgb;
-	}
-
-	vec2 i = floor(uv);
-	vec2 f = fract(uv);
-
-	// Первый слой: случайный сдвиг и поворот каждого тайла на 90*k
-	vec2 h1 = hash22(i);
-	vec2 uv1 = rotate_uv_90(f, h1.x) + h1 * anti_tiling_strength;
-
-	// Второй слой: сдвинутая на пол-тайла сетка для маскировки швов
-	vec2 uv_shifted = uv + vec2(0.5, 0.5);
-	vec2 i2 = floor(uv_shifted);
-	vec2 f2 = fract(uv_shifted);
-	vec2 h2 = hash22(i2 + vec2(17.3, 41.7));
-	vec2 uv2 = rotate_uv_90(f2, h2.x) + h2 * anti_tiling_strength;
-
-	// Плавная маска в центре первого тайла (1 в центре, 0 на границах)
-	vec2 w = sin(f * 3.14159265);
-	float blend = clamp(w.x * w.y, 0.0, 1.0);
-
-	vec3 c1 = texture(tex, uv1).rgb;
-	vec3 c2 = texture(tex, uv2).rgb;
-	return mix(c2, c1, blend);
-}
-
-vec3 sample_terrain_tex(sampler2D tex, vec2 uv_near, vec2 uv_far, float far_blend) {
-	vec3 near_col = sample_stochastic(tex, uv_near);
-	vec3 far_col = sample_stochastic(tex, uv_far);
-	return mix(near_col, far_col, far_blend);
+	vec3 x_sample = texture(tex, uv_x).rgb;
+	vec3 y_sample = texture(tex, uv_y).rgb;
+	vec3 z_sample = texture(tex, uv_z).rgb;
+	return x_sample * weights.x + y_sample * weights.y + z_sample * weights.z;
 }
 
 void fragment() {
-	vec2 uv_near = UV * tiling;
-	vec2 uv_far = UV * (tiling * far_tiling_scale);
+	vec3 local_world_position = v_world_position - planet_center;
+	vec3 world_normal = normalize(v_world_normal);
 
-	float cam_dist = distance(v_world_pos, INV_VIEW_MATRIX[3].xyz);
-	float far_blend = smoothstep(detail_fade_start, detail_fade_end, cam_dist) * 0.65;
-
-	vec4 m1 = texture(masks_01, UV); // R=grass_mix, G=mud, B=road
-	vec4 m2 = texture(masks_02, UV); // A=gate, R=snow_ground, G=snow, B=swamp
-
-	// === ГРУППА 1: Базовый ландшафт ===
-	vec3 col = sample_terrain_tex(grass_tex, uv_near, uv_far, far_blend);
-	float rough = 0.88;
-
-	if (m1.r > 0.01) {
-		col = mix(col, sample_terrain_tex(grass_mud_tex, uv_near, uv_far, far_blend), m1.r);
-		rough = mix(rough, 0.78, m1.r);
-	}
-	if (m1.g > 0.01) {
-		col = mix(col, sample_terrain_tex(mud_tex, uv_near, uv_far, far_blend), m1.g);
-		rough = mix(rough, 0.45, m1.g);
-	}
-	if (m1.b > 0.01) {
-		col = mix(col, sample_terrain_tex(road_tex, uv_near, uv_far, far_blend), m1.b);
-		rough = mix(rough, 0.72, m1.b);
+	// The four COLOR channels are material weights, not a display tint.
+	vec4 weights = clamp(COLOR, vec4(0.0), vec4(1.0));
+	float weight_sum = weights.r + weights.g + weights.b + weights.a;
+	if (weight_sum < 0.0001) {
+		weights = vec4(1.0, 0.0, 0.0, 0.0);
+	} else {
+		weights /= weight_sum;
 	}
 
-	// === ГРУППА 2: Биомы (активны при m2.a > 0) ===
-	float gate = m2.a;
-	if (gate > 0.01) {
-		if (m2.r > 0.01) {
-			col = mix(col, sample_terrain_tex(snow_ground_tex, uv_near, uv_far, far_blend), m2.r * gate);
-			rough = mix(rough, 0.82, m2.r * gate);
-		}
-		if (m2.g > 0.01) {
-			col = mix(col, sample_terrain_tex(snow_tex, uv_near, uv_far, far_blend), m2.g * gate);
-			rough = mix(rough, 0.92, m2.g * gate);
-		}
-		if (m2.b > 0.01) {
-			col = mix(col, sample_terrain_tex(swamp_tex, uv_near, uv_far, far_blend), m2.b * gate);
-			rough = mix(rough, 0.35, m2.b * gate);
-		}
+	vec3 grass_color = triplanar_sample(grass_tex, local_world_position, world_normal);
+	vec3 rock_color = triplanar_sample(rock_tex, local_world_position, world_normal);
+	vec3 dirt_color = triplanar_sample(dirt_tex, local_world_position, world_normal);
+	vec3 sand_color = triplanar_sample(sand_tex, local_world_position, world_normal);
+
+	vec3 terrain_color = grass_color * weights.r
+		+ rock_color * weights.g
+		+ dirt_color * weights.b
+		+ sand_color * weights.a;
+
+	float terrain_roughness = grass_roughness * weights.r
+		+ rock_roughness * weights.g
+		+ dirt_roughness * weights.b
+		+ sand_roughness * weights.a;
+
+	float snow_mask = 0.0;
+	if (enable_snow) {
+		float radial_distance = length(local_world_position);
+		vec3 radial_direction = local_world_position / max(radial_distance, 0.0001);
+
+		float latitude = abs(radial_direction.y);
+		float polar_snow = smoothstep(snow_latitude_start, max(snow_latitude_end, snow_latitude_start + 0.001), latitude);
+
+		float elevation = radial_distance - planet_radius;
+		float altitude_snow = smoothstep(snow_altitude_start, max(snow_altitude_end, snow_altitude_start + 0.001), elevation);
+
+		// The surface normal points inward on SphereWorld. abs() makes the
+		// slope test independent of the normal direction.
+		float radial_alignment = abs(dot(world_normal, radial_direction));
+		float steepness = 1.0 - clamp(radial_alignment, 0.0, 1.0);
+		float slope_factor = 1.0 - smoothstep(0.35, 0.85, steepness) * snow_slope_reduction;
+
+		snow_mask = max(polar_snow * snow_pole_strength, altitude_snow * snow_altitude_strength);
+		snow_mask = clamp(snow_mask * slope_factor, 0.0, 1.0);
 	}
 
-	ALBEDO = col;
-	ROUGHNESS = rough;
-	SPECULAR = mix(0.25, 0.55, 1.0 - rough);
+	vec3 snow_color = triplanar_sample(snow_tex, local_world_position, world_normal);
+	ALBEDO = mix(terrain_color, snow_color, snow_mask);
+	ROUGHNESS = mix(terrain_roughness, snow_roughness, snow_mask);
+	SPECULAR = specular_amount;
 }

@@ -356,6 +356,7 @@ grow_vertical = 2
 mouse_filter = 2
 script = ExtResource("59_uctrl")
 planet = NodePath("../..")
+water_radius = 10000.0
 
 [node name="PSXPostProcess" type="CanvasLayer" parent="." unique_id=1602369433]
 layer = 3
@@ -384,6 +385,7 @@ shape = SubResource("CapsuleShape3D_oul6g")
 [node name="Bioms" type="Node3D" parent="Level" unique_id=547126146]
 
 [node name="Water" type="MeshInstance3D" parent="Level/Bioms" unique_id=836437820]
+visible = false
 material_override = SubResource("ShaderMaterial_fc43q")
 mesh = SubResource("SphereMesh_5sooq")
 
