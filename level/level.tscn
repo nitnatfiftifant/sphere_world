@@ -6,7 +6,6 @@
 [ext_resource type="PackedScene" uid="uid://durg3whofh8rv" path="res://objects/house.tscn" id="4_vkbyq"]
 [ext_resource type="Script" uid="uid://cqo17t5atpitv" path="res://gravity/gravity_pint_helper.gd" id="5_ktfr2"]
 [ext_resource type="Script" uid="uid://qj6msnrgdgyu" path="res://level/sun_pivot.gd" id="6_44x8d"]
-[ext_resource type="PackedScene" uid="uid://dti8oxa2gv3m8" path="res://assets/sphere_terrain/sphere_world-col.glb" id="6_ivpvi"]
 [ext_resource type="ArrayMesh" uid="uid://cyjhib4iq61c8" path="res://assets/trees/meshes/bush02.tres" id="7_3xl46"]
 [ext_resource type="Texture2D" uid="uid://bg8hqcwcp5orh" path="res://assets/sphere_terrain/forest_mask.png" id="7_idjqq"]
 [ext_resource type="ArrayMesh" uid="uid://ro1unu8am0hw" path="res://assets/trees/meshes/bush03.tres" id="8_5xilp"]
@@ -105,6 +104,7 @@
 [ext_resource type="MultiMesh" uid="uid://bdh2lelo2dvgs" path="res://assets/trees/generated/mmi_41.res" id="101_584hy"]
 [ext_resource type="MultiMesh" uid="uid://dft7mrj2gvn04" path="res://assets/trees/generated/mmi_42.res" id="102_ijs6c"]
 [ext_resource type="MultiMesh" uid="uid://4rblen3n828l" path="res://assets/trees/generated/mmi_43.res" id="103_pfutd"]
+[ext_resource type="PackedScene" uid="uid://cuohlt4ayblis" path="res://assets/sphere_terrain/Untitled.glb" id="105_yy0t1"]
 [ext_resource type="PackedScene" uid="uid://bd75fcnlk8e5a" path="res://items/collectables/collectible.tscn" id="106_fj27p"]
 
 [sub_resource type="Environment" id="Environment_world"]
@@ -388,6 +388,7 @@ material_override = SubResource("ShaderMaterial_fc43q")
 mesh = SubResource("SphereMesh_5sooq")
 
 [node name="MeshesTrees" type="Node3D" parent="Level/Bioms" unique_id=2034296908 node_paths=PackedStringArray("palette_node")]
+visible = false
 script = ExtResource("14_5xilp")
 palette_node = NodePath(".")
 mask_texture = ExtResource("7_idjqq")
@@ -873,8 +874,6 @@ radius = 18.707237
 radial_segments = 24
 rings = 12
 
-[node name="sphere_world-col" parent="Level" unique_id=1477166396 instance=ExtResource("6_ivpvi")]
-
 [node name="Builds" type="Node3D" parent="." unique_id=47905563]
 
 [node name="pyramide_col" parent="Builds" unique_id=1113150409 instance=ExtResource("55_xr58e")]
@@ -990,6 +989,8 @@ shape = SubResource("ConcavePolygonShape3D_5s0bv")
 
 [node name="Collectible" parent="." unique_id=1485351728 instance=ExtResource("106_fj27p")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 9.536743e-07, -496.6767, -10.204874)
+
+[node name="Untitled" parent="." unique_id=1978196028 instance=ExtResource("105_yy0t1")]
 
 [editable path="Player"]
 [editable path="Builds/Village/House/GravityPintHelper/House"]

@@ -24,3 +24,7 @@ shader_parameter/snow_ground_tex = ExtResource("8_p44b0")
 shader_parameter/snow_tex = ExtResource("9_7gf0j")
 shader_parameter/swamp_tex = ExtResource("10_sfyvk")
 shader_parameter/tiling = 2400.0
+shader_parameter/far_tiling_scale = 0.18
+shader_parameter/detail_fade_start = 45.0
+shader_parameter/detail_fade_end = 220.0
+shader_parameter/anti_tiling_strength = 1.0
