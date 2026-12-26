@@ -1,4 +1,4 @@
-class_name Player extends GravityCharacter
+class_name Player extends CharacterController
 
 @export var character_sheet: CharacterSheet
 

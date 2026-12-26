@@ -1,4 +1,5 @@
 extends GravityCharacter
+class_name CharacterController
 
 const SurfaceSys := preload("res://systems/surface_system.gd")
 const FootstepsCtrl := preload("res://player/footsteps_controller.gd")

@@ -2,6 +2,7 @@
 
 [ext_resource type="PackedScene" uid="uid://cp3ax1bhg7h66" path="res://player/player.tscn" id="1_7lnir"]
 [ext_resource type="Script" uid="uid://dwdx1p6gvch2p" path="res://level/level.gd" id="1_mj7mg"]
+[ext_resource type="Shader" uid="uid://b140ab0kdn48b" path="res://assets/panini/panini_projection.gdshader" id="3_yy0t1"]
 [ext_resource type="PackedScene" uid="uid://durg3whofh8rv" path="res://objects/house.tscn" id="4_vkbyq"]
 [ext_resource type="Script" uid="uid://cqo17t5atpitv" path="res://gravity/gravity_pint_helper.gd" id="5_ktfr2"]
 [ext_resource type="Script" uid="uid://qj6msnrgdgyu" path="res://level/sun_pivot.gd" id="6_44x8d"]
@@ -54,7 +55,6 @@
 [ext_resource type="ArrayMesh" uid="uid://bdm1p4r1eg6g8" path="res://assets/trees/meshes/tree36.tres" id="49_st2k2"]
 [ext_resource type="PackedScene" uid="uid://dy7q2myrbg0mq" path="res://assets/pyramide/build_test-col.glb" id="54_53vbi"]
 [ext_resource type="PackedScene" uid="uid://bkfruepek45qs" path="res://assets/pyramide/pyramide_col.glb" id="55_xr58e"]
-[ext_resource type="Shader" uid="uid://cw1e0qw4pjrfs" path="res://assets/shaders/ps_post_shader.gdshader" id="56_psxsh"]
 [ext_resource type="Shader" uid="uid://cxgruf16lphv6" path="res://assets/shaders/water_psx.gdshader" id="57_water"]
 [ext_resource type="Shader" uid="uid://b5cj1tw648tn7" path="res://assets/shaders/underwater_psx.gdshader" id="58_under"]
 [ext_resource type="Script" uid="uid://d3vlke3rjiw6t" path="res://level/underwater_controller.gd" id="59_uctrl"]
@@ -127,13 +127,9 @@ volumetric_fog_sky_affect = 0.0
 volumetric_fog_temporal_reprojection_amount = 0.99
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_psx"]
-shader = ExtResource("56_psxsh")
-shader_parameter/resolution_y = 240
-shader_parameter/color_bit_depth = 5
-shader_parameter/dither_strength = 1.0
-shader_parameter/chromatic_aberration = 0.002
-shader_parameter/vignette_strength = 0.45
-shader_parameter/vignette_radius = 1.1
+shader = ExtResource("3_yy0t1")
+shader_parameter/panini_amount = 0.6
+shader_parameter/zoom_compensation = 0.80000001192093
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_underwater"]
 shader = ExtResource("58_under")
@@ -325,10 +321,10 @@ environment = SubResource("Environment_world")
 script = ExtResource("61_surf")
 planet = NodePath("..")
 
-[node name="PSXPostProcess" type="CanvasLayer" parent="." unique_id=1602369433]
+[node name="PaniniPostProcess" type="CanvasLayer" parent="." unique_id=2082250466]
+follow_viewport_enabled = true
 
-[node name="PSXScreen" type="ColorRect" parent="PSXPostProcess" unique_id=734090569]
-visible = false
+[node name="PaniniScreen" type="ColorRect" parent="PaniniPostProcess" unique_id=2128559373]
 material = SubResource("ShaderMaterial_psx")
 anchors_preset = 15
 anchor_right = 1.0
@@ -352,6 +348,19 @@ grow_vertical = 2
 mouse_filter = 2
 script = ExtResource("59_uctrl")
 planet = NodePath("../..")
+
+[node name="PSXPostProcess" type="CanvasLayer" parent="." unique_id=1602369433]
+layer = 3
+
+[node name="PSXScreen" type="ColorRect" parent="PSXPostProcess" unique_id=734090569]
+visible = false
+material = SubResource("ShaderMaterial_psx")
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
 
 [node name="Player" parent="." unique_id=1652843523 node_paths=PackedStringArray("planet") instance=ExtResource("1_7lnir")]
 transform = Transform3D(-0.9659258, 0, -0.25881913, 0, 1, 0, 0.25881913, 0, -0.9659258, 0.14278793, -382.04224, 2.1481428)
