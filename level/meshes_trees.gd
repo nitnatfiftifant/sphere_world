@@ -8,9 +8,14 @@ extends Node3D
 @export var masks_01_texture: Texture2D = preload("res://assets/sphere_terrain/grass_mud_road_mask.png")
 @export var masks_02_texture: Texture2D = preload("res://assets/sphere_terrain/snow_ground_snow_swamp_mask.png")
 
-@export_category("Фильтры поверхности")
-@export var allowed_surface_ids: PackedInt32Array = PackedInt32Array() ## Общий фильтр; пустой = все ID.
-@export var surface_ids_by_mesh: Dictionary = {} ## Имя дочернего MeshInstance3D -> PackedInt32Array допустимых Surface ID.
+@export_category("Фильтры Scatter")
+@export var allowed_scatter_tags: PackedInt32Array = PackedInt32Array() ## Пустой список = разрешены все поверхности.
+@export var scatter_tags_by_mesh: Dictionary = {} ## Имя дочернего MeshInstance3D -> PackedInt32Array разрешённых тегов.
+
+@export_category("Устаревшие фильтры Surface ID")
+@export var allowed_surface_ids: PackedInt32Array = PackedInt32Array() ## Оставлено для совместимости со старой сценой; больше не используется.
+@export var surface_ids_by_mesh: Dictionary = {} ## Оставлено для совместимости со старой сценой; больше не используется.
+
 @export_category("Legacy UV Mask Filters")
 @export var exclude_roads: bool = false ## Optional legacy UV-mask filter.
 @export var road_threshold: float = 0.25
@@ -47,6 +52,10 @@ extends Node3D
 @export var player_node: Node3D
 
 const TREE_PSX_SHADER := preload("res://assets/shaders/tree_psx.gdshader")
+const SCATTER_TAG_COUNT := 64
+const SCATTER_WORD_COUNT := 4
+const SCATTER_BITS_PER_WORD := 16
+const SCATTER_FLOAT_SCALE := 65535.0
 
 @export_category("Действия")
 @export var _generate: bool = false : set = _on_generate
@@ -289,9 +298,9 @@ func _generate_standard() -> void:
 		return
 
 	var positions := PackedVector3Array()
-	var normals   := PackedVector3Array()
-	var sampled_surface_ids := PackedInt32Array()
-	_sample_local(target_mesh.mesh, max_instances, positions, normals, sampled_surface_ids)
+	var normals := PackedVector3Array()
+	var sampled_scatter_masks := PackedInt32Array()
+	_sample_local(target_mesh.mesh, max_instances, positions, normals, sampled_scatter_masks)
 
 	if positions.is_empty():
 		push_error("❌ Не сгенерировано точек!")
@@ -301,28 +310,29 @@ func _generate_standard() -> void:
 	var assignments: Array = []
 	for i in meshes.size():
 		assignments.append(PackedInt32Array())
+
 	for j in positions.size():
 		var eligible: Array[int] = []
-		var sampled_id := sampled_surface_ids[j]
 		for mesh_index in meshes.size():
 			var mesh_name := mesh_names[mesh_index]
-			var rule: Variant = surface_ids_by_mesh.get(mesh_name, allowed_surface_ids)
-			var permitted: PackedInt32Array = allowed_surface_ids
+			var rule: Variant = scatter_tags_by_mesh.get(mesh_name, allowed_scatter_tags)
+			var permitted: PackedInt32Array = allowed_scatter_tags
 			if rule is PackedInt32Array and not (rule as PackedInt32Array).is_empty():
 				permitted = rule as PackedInt32Array
-			if permitted.is_empty() or permitted.has(sampled_id):
+			if permitted.is_empty() or _scatter_mask_matches(sampled_scatter_masks, j, permitted):
 				eligible.append(mesh_index)
 		if not eligible.is_empty():
 			assignments[eligible[randi() % eligible.size()]].append(j)
 
 	for i in range(meshes.size()):
 		var indices: PackedInt32Array = assignments[i]
-		if indices.is_empty(): continue
+		if indices.is_empty():
+			continue
 
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.instance_count   = indices.size()
-		mm.mesh             = meshes[i]
+		mm.instance_count = indices.size()
+		mm.mesh = meshes[i]
 
 		var buf := PackedFloat32Array()
 		buf.resize(indices.size() * 12)
@@ -335,7 +345,8 @@ func _generate_standard() -> void:
 			up = up.normalized()
 
 			var fwd := Vector3.FORWARD
-			if abs(up.dot(fwd)) > 0.99: fwd = Vector3.RIGHT
+			if abs(up.dot(fwd)) > 0.99:
+				fwd = Vector3.RIGHT
 			var basis := Basis()
 			basis.y = up
 			basis.x = fwd.cross(up).normalized()
@@ -357,10 +368,10 @@ func _generate_standard() -> void:
 		mm.buffer = buf
 
 		var mmi := MultiMeshInstance3D.new()
-		mmi.name        = "MMI_%d" % i
-		mmi.multimesh   = mm
+		mmi.name = "MMI_%d" % i
+		mmi.multimesh = mm
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mmi.transform   = target_mesh.transform
+		mmi.transform = target_mesh.transform
 		add_child(mmi)
 		if Engine.is_editor_hint() and get_tree().edited_scene_root:
 			mmi.owner = get_tree().edited_scene_root
@@ -368,16 +379,39 @@ func _generate_standard() -> void:
 	print("🎉 Готово: %d MMI создано." % meshes.size())
 
 
+func _scatter_mask_matches(masks: PackedInt32Array, sample_index: int, allowed_tags: PackedInt32Array) -> bool:
+	var base_index := sample_index * SCATTER_WORD_COUNT
+	if base_index + SCATTER_WORD_COUNT > masks.size():
+		return false
+	for tag_value in allowed_tags:
+		var tag := int(tag_value)
+		if tag < 0 or tag >= SCATTER_TAG_COUNT:
+			continue
+		var word_index := base_index + (tag >> 4)
+		var bit_index := tag & 15
+		if (masks[word_index] & (1 << bit_index)) != 0:
+			return true
+	return false
+
+
 func _sample_local(mesh: Mesh, limit: int,
-		out_pos: PackedVector3Array, out_norm: PackedVector3Array, out_surface_ids: PackedInt32Array) -> void:
-	if density <= 0.0 or limit <= 0: return
+		out_pos: PackedVector3Array, out_norm: PackedVector3Array,
+		out_scatter_masks: PackedInt32Array) -> void:
+	if density <= 0.0 or limit <= 0:
+		return
+
+	out_pos.clear()
+	out_norm.clear()
+	out_scatter_masks.clear()
 
 	var mask_img: Image = null
-	var img_w := 1; var img_h := 1
+	var img_w := 1
+	var img_h := 1
 	if mask_texture:
 		mask_img = mask_texture.get_image()
 		if mask_img:
-			if mask_img.is_compressed(): mask_img.decompress()
+			if mask_img.is_compressed():
+				mask_img.decompress()
 			img_w = mask_img.get_width()
 			img_h = mask_img.get_height()
 		else:
@@ -386,89 +420,139 @@ func _sample_local(mesh: Mesh, limit: int,
 	var m1_img: Image = null
 	if exclude_roads and masks_01_texture:
 		m1_img = masks_01_texture.get_image()
-		if m1_img and m1_img.is_compressed(): m1_img.decompress()
+		if m1_img and m1_img.is_compressed():
+			m1_img.decompress()
 
 	var m2_img: Image = null
 	if exclude_deep_snow and masks_02_texture:
 		m2_img = masks_02_texture.get_image()
-		if m2_img and m2_img.is_compressed(): m2_img.decompress()
+		if m2_img and m2_img.is_compressed():
+			m2_img.decompress()
 
 	var face_data: Array = []
 	var total_area := 0.0
 
-	for s in range(mesh.get_surface_count()):
-		var mdt := MeshDataTool.new()
-		if mdt.create_from_surface(mesh, s) != OK: continue
-		for i in range(mdt.get_face_count()):
-			var v0 := mdt.get_vertex(mdt.get_face_vertex(i, 0))
-			var v1 := mdt.get_vertex(mdt.get_face_vertex(i, 1))
-			var v2 := mdt.get_vertex(mdt.get_face_vertex(i, 2))
+	for surface_index in range(mesh.get_surface_count()):
+		if mesh.surface_get_primitive_type(surface_index) != Mesh.PRIMITIVE_TRIANGLES:
+			continue
 
-			var uv0 := mdt.get_vertex_uv(mdt.get_face_vertex(i, 0))
-			var uv1 := mdt.get_vertex_uv(mdt.get_face_vertex(i, 1))
-			var uv2 := mdt.get_vertex_uv(mdt.get_face_vertex(i, 2))
+		var arrays: Array = mesh.surface_get_arrays(surface_index)
+		if arrays.is_empty():
+			continue
 
-			# Surface ID is stored in UV2.x and is constant per face.
-			var su0 := mdt.get_vertex_uv2(mdt.get_face_vertex(i, 0))
-			var su1 := mdt.get_vertex_uv2(mdt.get_face_vertex(i, 1))
-			var su2 := mdt.get_vertex_uv2(mdt.get_face_vertex(i, 2))
-			var surface_id := clampi(int(floor(clampf((su0.x + su1.x + su2.x) / 3.0, 0.0, 0.999999) * 64.0)), 0, 63)
+		var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var uv_value: Variant = arrays[Mesh.ARRAY_TEX_UV]
+		var uvs := PackedVector2Array()
+		if uv_value is PackedVector2Array:
+			uvs = uv_value
+		var custom_value: Variant = arrays[Mesh.ARRAY_CUSTOM0]
+		var custom0 := PackedFloat32Array()
+		if custom_value is PackedFloat32Array:
+			custom0 = custom_value
 
-			var e1 := v1 - v0; var e2 := v2 - v0
-			var n  := e1.cross(e2).normalized()
-			var a  := 0.5 * e1.cross(e2).length()
-			if a < 0.01: continue
+		var indices := PackedInt32Array()
+		var index_value: Variant = arrays[Mesh.ARRAY_INDEX]
+		if index_value is PackedInt32Array and not (index_value as PackedInt32Array).is_empty():
+			indices = index_value
+		else:
+			indices.resize(vertices.size())
+			for vertex_index in vertices.size():
+				indices[vertex_index] = vertex_index
 
-			face_data.append([v0, v1, v2, uv0, uv1, uv2, n, a, surface_id])
-			total_area += a
+		if indices.size() < 3:
+			continue
 
-	if face_data.is_empty(): return
-	print("📐 Граней: %d  |  Площадь: %.1f" % [face_data.size(), total_area])
+		var has_uv := uvs.size() == vertices.size()
+		var has_scatter := custom0.size() == vertices.size() * SCATTER_WORD_COUNT
 
-	var target_count = min(limit, int(total_area * density * 1000.0))
+		for triangle_index in range(int(indices.size() / 3)):
+			var base := triangle_index * 3
+			var i0 := indices[base]
+			var i1 := indices[base + 1]
+			var i2 := indices[base + 2]
+			if i0 < 0 or i1 < 0 or i2 < 0 or i0 >= vertices.size() or i1 >= vertices.size() or i2 >= vertices.size():
+				continue
+
+			var v0 := vertices[i0]
+			var v1 := vertices[i1]
+			var v2 := vertices[i2]
+			var e1 := v1 - v0
+			var e2 := v2 - v0
+			var cross := e1.cross(e2)
+			var area := 0.5 * cross.length()
+			if area < 0.01:
+				continue
+			var normal := cross.normalized()
+
+			var uv0 := uvs[i0] if has_uv else Vector2.ZERO
+			var uv1 := uvs[i1] if has_uv else Vector2.ZERO
+			var uv2 := uvs[i2] if has_uv else Vector2.ZERO
+			var scatter_words := PackedInt32Array()
+			for word_index in SCATTER_WORD_COUNT:
+				var word := 0
+				if has_scatter:
+					var averaged := (custom0[i0 * SCATTER_WORD_COUNT + word_index]
+						+ custom0[i1 * SCATTER_WORD_COUNT + word_index]
+						+ custom0[i2 * SCATTER_WORD_COUNT + word_index]) / 3.0
+					word = clampi(roundi(averaged * SCATTER_FLOAT_SCALE), 0, 65535)
+				scatter_words.append(word)
+
+			face_data.append([v0, v1, v2, uv0, uv1, uv2, normal, area,
+				scatter_words[0], scatter_words[1], scatter_words[2], scatter_words[3]])
+			total_area += area
+
+	if face_data.is_empty():
+		return
+	print("📐 Треугольников: %d  |  Площадь: %.1f" % [face_data.size(), total_area])
+
+	var target_count := mini(limit, int(total_area * density * 1000.0))
 	if target_count == 0:
 		push_warning("⚠️ target_count = 0, увеличь density")
 		return
 
-	var cum_weights := PackedFloat32Array()
-	cum_weights.resize(face_data.size())
-	var acc := 0.0
+	var cumulative_areas := PackedFloat32Array()
+	cumulative_areas.resize(face_data.size())
+	var accumulated_area := 0.0
 	for i in face_data.size():
-		acc += face_data[i][7]
-		cum_weights[i] = acc
+		accumulated_area += face_data[i][7]
+		cumulative_areas[i] = accumulated_area
 
-	var placed := 0; var attempts := 0;
-	var max_attempts = target_count * 25
+	var placed := 0
+	var attempts := 0
+	var max_attempts := target_count * 25
 	var spacing_grid: Dictionary = {}
 	var use_spacing := min_spacing > 0.05
 	var spacing_sq := min_spacing * min_spacing
-	var cell_sz := maxf(min_spacing, 1.0)
+	var cell_size := maxf(min_spacing, 1.0)
 
 	while placed < target_count and attempts < max_attempts:
 		attempts += 1
-		var r_area := randf() * total_area
-		var lo := 0; var hi := cum_weights.size() - 1
-		while lo < hi:
-			var mid := (lo + hi) / 2
-			if cum_weights[mid] < r_area: lo = mid + 1
-			else: hi = mid
+		var random_area := randf() * total_area
+		var low := 0
+		var high := cumulative_areas.size() - 1
+		while low < high:
+			var middle := (low + high) / 2
+			if cumulative_areas[middle] < random_area:
+				low = middle + 1
+			else:
+				high = middle
 
-		# ✅ ИСПРАВЛЕНО: добавлено имя переменной `data`
-		var data: Array = face_data[lo]
-		var v0: Vector3 = data[0]; var v1: Vector3 = data[1]; var v2: Vector3 = data[2]
-		var uv0: Vector2 = data[3]; var uv1: Vector2 = data[4]; var uv2: Vector2 = data[5]
+		var data: Array = face_data[low]
+		var v0: Vector3 = data[0]
+		var v1: Vector3 = data[1]
+		var v2: Vector3 = data[2]
+		var uv0: Vector2 = data[3]
+		var uv1: Vector2 = data[4]
+		var uv2: Vector2 = data[5]
 		var normal: Vector3 = data[6]
-		var sample_surface_id: int = data[8]
 
-		var r1 := sqrt(randf())
-		var r2 := randf()
-		var w0 := 1.0 - r1
-		var w1 := r1 * (1.0 - r2)
-		var w2 := r1 * r2
-
-		var point := v0 * w0 + v1 * w1 + v2 * w2
-
-		var uv    := uv0 * w0 + uv1 * w1 + uv2 * w2
+		var random_root := sqrt(randf())
+		var random_second := randf()
+		var weight0 := 1.0 - random_root
+		var weight1 := random_root * (1.0 - random_second)
+		var weight2 := random_root * random_second
+		var point := v0 * weight0 + v1 * weight1 + v2 * weight2
+		var uv := uv0 * weight0 + uv1 * weight1 + uv2 * weight2
 		var u_norm := fposmod(uv.x, 1.0)
 		var v_norm := fposmod(uv.y, 1.0)
 
@@ -489,15 +573,14 @@ func _sample_local(mesh: Mesh, limit: int,
 			var px := clampi(int(uv.x * img_w), 0, img_w - 1)
 			var py_raw := uv.y if mask_flip_y else 1.0 - uv.y
 			var py := clampi(int(py_raw * img_h), 0, img_h - 1)
-
-			var mask_val := mask_img.get_pixel(px, py).r
-			if mask_val < 0.1 or randf() > mask_val:
+			var mask_value := mask_img.get_pixel(px, py).r
+			if mask_value < 0.1 or randf() > mask_value:
 				continue
 
 		if use_spacing:
-			var cx := floori(point.x / cell_sz)
-			var cy := floori(point.y / cell_sz)
-			var cz := floori(point.z / cell_sz)
+			var cx := floori(point.x / cell_size)
+			var cy := floori(point.y / cell_size)
+			var cz := floori(point.z / cell_size)
 			var too_close := false
 			for dx in range(-1, 2):
 				for dy in range(-1, 2):
@@ -508,9 +591,12 @@ func _sample_local(mesh: Mesh, limit: int,
 								if existing.distance_squared_to(point) < spacing_sq:
 									too_close = true
 									break
-						if too_close: break
-					if too_close: break
-				if too_close: break
+						if too_close:
+							break
+					if too_close:
+					break
+				if too_close:
+				break
 			if too_close:
 				continue
 
@@ -521,7 +607,10 @@ func _sample_local(mesh: Mesh, limit: int,
 
 		out_pos.push_back(point)
 		out_norm.push_back(normal)
-		out_surface_ids.push_back(sample_surface_id)
+		out_scatter_masks.append(int(data[8]))
+		out_scatter_masks.append(int(data[9]))
+		out_scatter_masks.append(int(data[10]))
+		out_scatter_masks.append(int(data[11]))
 		placed += 1
 
-	print("📍 Размещено: %d  |  Попыток: %d" % [placed, attempts])
+	print("📍 Размещено точек: %d  |  Попыток: %d" % [placed, attempts])

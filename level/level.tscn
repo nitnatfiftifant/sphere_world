@@ -120,7 +120,6 @@ ssao_intensity = 16.0
 ssil_radius = 16.0
 fog_light_color = Color(0.24166, 0.26997858, 0.30396912, 1)
 fog_density = 0.0015
-volumetric_fog_enabled = true
 volumetric_fog_density = 0.001
 volumetric_fog_temporal_reprojection_amount = 0.99
 adjustment_brightness = 2.0
@@ -750,7 +749,6 @@ script = ExtResource("6_44x8d")
 [node name="OmniLight3D" type="OmniLight3D" parent="Level/Bioms/SunPivot" unique_id=1191088355]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -267.8244, 0, 0)
 light_energy = 6.897
-shadow_enabled = true
 shadow_reverse_cull_face = true
 shadow_blur = 10.0
 omni_range = 4096.0
@@ -765,6 +763,7 @@ mesh = SubResource("SphereMesh_xr58e")
 
 [node name="Moon" type="CSGCombiner3D" parent="Level/Bioms/SunPivot" unique_id=1800530366]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -267.8244, -122.97376, 0)
+visible = false
 use_collision = true
 
 [node name="CSGSphere3D" type="CSGSphere3D" parent="Level/Bioms/SunPivot/Moon" unique_id=2010203491]
@@ -802,6 +801,7 @@ rings = 12
 
 [node name="Moon2" type="CSGCombiner3D" parent="Level/Bioms/SunPivot" unique_id=1352319785]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -243.44408, -56.528175, 67.07603)
+visible = false
 use_collision = true
 
 [node name="CSGSphere3D2" type="CSGSphere3D" parent="Level/Bioms/SunPivot/Moon2" unique_id=2058486918]
@@ -819,6 +819,7 @@ rings = 12
 
 [node name="Moon3" type="CSGCombiner3D" parent="Level/Bioms/SunPivot" unique_id=1006410940]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -218.42595, 5.775917, -37.079685)
+visible = false
 use_collision = true
 
 [node name="CSGSphere3D2" type="CSGSphere3D" parent="Level/Bioms/SunPivot/Moon3" unique_id=1002427293]
@@ -836,6 +837,7 @@ rings = 12
 
 [node name="Moon5" type="CSGCombiner3D" parent="Level/Bioms/SunPivot" unique_id=228843440]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -336.67148, -47.91536, 54.477577)
+visible = false
 use_collision = true
 
 [node name="CSGSphere3D2" type="CSGSphere3D" parent="Level/Bioms/SunPivot/Moon5" unique_id=1315728176]
@@ -853,6 +855,7 @@ rings = 12
 
 [node name="Moon4" type="CSGCombiner3D" parent="Level/Bioms/SunPivot" unique_id=2089802668]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -338.23196, 40.19101, -24.482449)
+visible = false
 use_collision = true
 
 [node name="CSGSphere3D2" type="CSGSphere3D" parent="Level/Bioms/SunPivot/Moon4" unique_id=715817760]

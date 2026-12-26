@@ -13,20 +13,15 @@ const FootstepsCtrl := preload("res://player/footsteps_controller.gd")
 @export var max_look_down: float = -89.0
 
 @export var camera_offset: Vector3 = Vector3(0.0, 0.2, 0.0)
+@export var foot_offset: float = 0.4
 @export var capture_on_click: bool = true
 
 @export var cam: Node3D
 @export var surface_system: Node
 @export var footsteps: Node3D
 
-@export_group("Water Physics")
-@export var water_radius: float = 502.5
-@export var buoyancy_strength: float = 11.5
-@export var water_vertical_drag: float = 5.0
-@export var swim_up_speed: float = 4.5
-@export var foot_offset: float = 0.4
-
 var current_surface: int = SurfaceSys.SurfaceType.GRASS
+# Retained for the FootstepsController API. Water gameplay is disabled for now.
 var is_in_water: bool = false
 
 var _pitch_deg: float = 0.0
@@ -149,23 +144,13 @@ func _physics_process(delta: float) -> void:
 	var foot_pos := global_position - up * foot_offset
 	_update_surface_state(foot_pos, up)
 
-	var grav := _get_gravity()
+	# Water buoyancy, drag, swimming and radial submersion are intentionally
+	# disabled. The player always uses normal planetary gravity and jumping.
+	is_in_water = false
 	var vert_speed := up.dot(velocity)
-
-	if is_in_water and planet != null:
-		var water_depth := foot_pos.distance_to(planet.global_position) - water_radius
-		var submersion := clampf(water_depth / 0.8, 0.0, 1.4)
-		vert_speed += (-grav + buoyancy_strength * submersion) * delta
-		# Dive when looking down and moving forward.
-		if Input.is_action_pressed("move_forward") and _pitch_deg < -20.0:
-			vert_speed += (_pitch_deg / 89.0) * walk_speed * delta * 6.0
-		vert_speed = move_toward(vert_speed, 0.0, water_vertical_drag * delta)
-		if _jump_held:
-			vert_speed = maxf(vert_speed, swim_up_speed)
-	else:
-		vert_speed += -grav * delta
-		if _jump_held and is_on_floor():
-			vert_speed = jump_velocity
+	vert_speed += -_get_gravity() * delta
+	if _jump_held and is_on_floor():
+		vert_speed = jump_velocity
 
 	var vel_vertical := up * vert_speed
 	var vel_horizontal := velocity - up * up.dot(velocity)
@@ -176,7 +161,12 @@ func _physics_process(delta: float) -> void:
 		var local_dir := global_transform.basis * Vector3(input_dir.x, 0.0, input_dir.y)
 		var tangent_dir := (local_dir - up * local_dir.dot(up)).normalized()
 		var base_speed := sprint_speed if is_sprinting else walk_speed
-		var surf_mult: float = SurfaceSys.get_speed_multiplier(current_surface)
+
+		# Water is currently a neutral surface for movement speed.
+		var surf_mult := 1.0
+		if current_surface != SurfaceSys.SurfaceType.WATER:
+			surf_mult = SurfaceSys.get_speed_multiplier(current_surface)
+
 		vel_horizontal = tangent_dir * (base_speed * surf_mult)
 	else:
 		vel_horizontal = Vector3.ZERO
@@ -193,7 +183,7 @@ func _physics_process(delta: float) -> void:
 			up,
 			horiz_len,
 			is_on_floor(),
-			is_in_water,
+			false,
 			is_sprinting,
 			current_surface
 		)
@@ -205,14 +195,12 @@ func _physics_process(delta: float) -> void:
 
 
 func _update_surface_state(foot_pos: Vector3, up: Vector3) -> void:
-	if planet != null:
-		var dist := foot_pos.distance_to(planet.global_position)
-		is_in_water = dist > (water_radius + 0.15)
-	else:
-		is_in_water = false
+	# Do not infer water from distance to the planet centre. Water gameplay
+	# has been suspended; surface classification still works for other types.
+	is_in_water = false
 
 	if surface_system == null:
-		current_surface = SurfaceSys.SurfaceType.WATER if is_in_water else SurfaceSys.SurfaceType.GRASS
+		current_surface = SurfaceSys.SurfaceType.GRASS
 		return
 
 	var space_state := get_world_3d().direct_space_state
@@ -221,10 +209,15 @@ func _update_surface_state(foot_pos: Vector3, up: Vector3) -> void:
 	var hit := space_state.intersect_ray(query)
 
 	if not hit.is_empty():
-		current_surface = surface_system.detect_surface(
+		var detected_surface: int = surface_system.detect_surface(
 			foot_pos,
 			hit.collider,
 			int(hit.get("face_index", -1))
 		)
-	elif is_in_water:
-		current_surface = SurfaceSys.SurfaceType.WATER
+		# Keep the water category available for future systems, but it has no
+		# special effect on the player while water gameplay is suspended.
+		current_surface = (
+			SurfaceSys.SurfaceType.GRASS
+			if detected_surface == SurfaceSys.SurfaceType.WATER
+			else detected_surface
+		)

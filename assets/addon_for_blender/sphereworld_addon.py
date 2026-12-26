@@ -1,10 +1,10 @@
 bl_info = {
     "name": "SphereWorld",
     "author": "SphereWorld",
-    "version": (1, 2, 1),
+    "version": (1, 2, 2),
     "blender": (4, 5, 0),
     "location": "View3D > Sidebar > SphereWorld",
-    "description": "Planet geometry, global Surface ID library, automatic transitions, analysis and export preparation",
+    "description": "Planet geometry, Surface IDs, Scatter export channels, analysis and export preparation",
     "category": "3D View",
 }
 
@@ -22,10 +22,9 @@ Biome palette encoding (8 x 8 matrix, 16 samples per pair):
 - UVs are stored on CORNER so neighbouring faces can have different biomes.
 
 For viewport feedback, SW_BiomePreview is a CORNER colour attribute and is
-recomputed from the UV encoding. Prepare for Godot Export orders the runtime UV
-sets as SW_BiomePalette (TEXCOORD_0 / Godot UV) and SW_SurfaceRuntime
-(TEXCOORD_1 / Godot UV2). The shader decodes source biome, target biome,
-transition weight, and the per-face Surface ID from these channels.
+recomputed from the UV encoding. The unified Godot export preparation orders
+UV0 as the authoring map, UV1 as SW_SurfaceRuntime (Surface IDs), and UV2-UV3
+as the two independent Scatter mask pairs. COLOR0 carries Surface blend data.
 
 Restored utility features include packed RGBA surface masks with single-channel
 Vertex Paint workflow, surface IDs, tint colours, collision suffix helpers,
@@ -66,7 +65,12 @@ EXCLUDE_AREA_FLAG = "swp_exclude_from_area"
 COLLISION_SUFFIX = "-col"
 
 BIOME_UV_NAME = "SW_BiomePalette"
+AUTHORING_UV_NAME = "SW_AuthoringUV"
 SURFACE_RUNTIME_UV_NAME = "SW_SurfaceRuntime"
+SCATTER_RUNTIME_UV0_NAME = "SW_ScatterRuntime0"
+SCATTER_RUNTIME_UV1_NAME = "SW_ScatterRuntime1"
+SCATTER_WORD_ATTRIBUTE_NAMES = tuple(f"SW_ScatterMask{index}" for index in range(4))
+SCATTER_WORD_MAX = 65535
 BIOME_PREVIEW_ATTRIBUTE = "SW_BiomePreview"
 SURFACE_ID_ATTRIBUTE = "SW_SurfaceID"
 SURFACE_ID_PREVIEW_ATTRIBUTE = "SW_SurfaceIDPreview"
@@ -164,7 +168,43 @@ def iter_descendants(root):
 
 
 def get_world_mesh_objects(root):
-    return [obj for obj in iter_descendants(root) if obj.type == "MESH"]
+    """Collect world geometry consistently for every export channel.
+
+    Prefer parent/collection ownership. When the current scene has exactly one
+    SphereWorld root, also include unparented meshes in that scene; this is the
+    supported layout for worlds whose geometry is organized in separate
+    collections. Collision helper meshes ending in -col are never exported as
+    surface/scatter source geometry.
+    """
+    scene = bpy.context.scene
+    result = {}
+
+    def add_mesh(obj):
+        if obj is not None and obj.type == "MESH" and not obj.name.lower().endswith(COLLISION_SUFFIX):
+            result[obj.name_full] = obj
+
+    for obj in iter_descendants(root):
+        add_mesh(obj)
+
+    # Objects linked to the root collection tree are world members even when
+    # they are not parented to the root Empty.
+    stack = list(getattr(root, "users_collection", ()))
+    visited_collections = set()
+    while stack:
+        collection = stack.pop()
+        if collection is None or collection.name_full in visited_collections:
+            continue
+        visited_collections.add(collection.name_full)
+        for obj in collection.objects:
+            add_mesh(obj)
+        stack.extend(list(collection.children))
+
+    roots = [obj for obj in scene.objects if _is_world_root(obj)] if scene is not None else []
+    if len(roots) == 1 and roots[0] is root:
+        for obj in scene.objects:
+            add_mesh(obj)
+
+    return list(result.values())
 
 
 def get_world_settings(root):
@@ -235,9 +275,9 @@ def _reorder_uv_layers_for_godot(mesh, first_names):
     """Place SphereWorld runtime UVs in TEXCOORD_0 / TEXCOORD_1 order.
 
     Blender's glTF exporter writes UV layers as ordered TEXCOORD sets. Godot
-    exposes the first two as UV and UV2. Recreating the layers in this order
-    preserves the actual UV values and names while making the shader contract
-    explicit. Any extra artist UV maps are retained after the two runtime maps.
+    exposes the first sets as UV/UV2 and custom channels. The unified order is
+    authoring UV, Surface IDs, then the two Scatter mask pairs. Extra artist UV
+    maps are retained afterward.
     """
     snapshots = []
     active_name = mesh.uv_layers.active.name if mesh.uv_layers.active else None
@@ -1954,7 +1994,7 @@ class SWP_OT_PrepareExport(bpy.types.Operator):
             self.report({"ERROR"}, f"Export preparation failed: {exc}")
             return {"CANCELLED"}
         _select_only(context, meshes, meshes[0])
-        self.report({"INFO"}, f"Prepared {len(meshes)} mesh(es). Godot UV=BiomePalette, UV2=SurfaceRuntime, plus vertex colours.")
+        self.report({"INFO"}, f"Prepared {len(meshes)} mesh(es): UV0=authoring, UV1=Surface IDs, UV2-3=Scatter masks, COLOR0=legacy surface mask.")
         return {"FINISHED"}
 
 
@@ -2145,7 +2185,7 @@ class SWP_PT_MainPanel(bpy.types.Panel):
         row = export_box.row(align=True)
         row.operator("swp.add_collision_suffix", text="Add -col")
         row.operator("swp.remove_collision_suffix", text="Remove -col")
-        export_box.label(text="Godot UV = biome pair/blend; UV2 = Surface ID; COLOR = legacy RGBA masks.")
+        export_box.label(text="UV0 = authoring; UV1 = Surface IDs; UV2-3 = Scatter masks; COLOR0 = legacy RGBA masks.")
 
         if context.mode != "OBJECT":
             info = layout.box()
@@ -2315,45 +2355,88 @@ def _ensure_surface_mesh_data(mesh, settings):
     return surface_ids, target_ids, blend, preview
 
 
+def _ensure_runtime_uv_layer(mesh, name):
+    layer = mesh.uv_layers.get(name)
+    if layer is not None and len(layer.data) != len(mesh.loops):
+        mesh.uv_layers.remove(layer)
+        layer = None
+    if layer is None:
+        layer = mesh.uv_layers.new(name=name)
+    return layer
+
+
 def _prepare_runtime_surface_uv(mesh):
-    """Encode primary/target Surface IDs into Godot UV2, preserving UV0."""
+    """Prepare the complete Godot UV contract: authoring, Surface and Scatter.
+
+    UV0 = authoring map; UV1 = Surface source/target IDs; UV2 and UV3 = four
+    16-bit Scatter mask words. Both add-ons use this single implementation so
+    running either export button repeatedly cannot reorder or overwrite the
+    other add-on's channels.
+    """
     surface_ids = _ensure_mesh_int_attribute(mesh, SURFACE_ID_ATTRIBUTE, "FACE", 0)
     target_ids = _ensure_mesh_int_attribute(mesh, SURFACE_TARGET_ATTRIBUTE, "FACE", 0)
 
     if len(surface_ids.data) != len(mesh.polygons) or len(target_ids.data) != len(mesh.polygons):
         raise RuntimeError(f"Surface ID data is invalid on {mesh.name}.")
 
-    # UV0 is reserved for ordinary authoring/scatter masks. The old biome
-    # channel is deliberately not promoted to UV0 anymore.
-    uv0 = None
-    for layer in mesh.uv_layers:
-        if layer.name not in {BIOME_UV_NAME, SURFACE_RUNTIME_UV_NAME}:
-            uv0 = layer
-            break
+    # Resolve UV0 by semantic name, never by whichever layer happens to be
+    # first. The Scatter runtime layers are explicitly excluded from this scan.
+    runtime_names = {
+        BIOME_UV_NAME,
+        SURFACE_RUNTIME_UV_NAME,
+        SCATTER_RUNTIME_UV0_NAME,
+        SCATTER_RUNTIME_UV1_NAME,
+    }
+    uv0 = next((layer for layer in mesh.uv_layers if layer.name not in runtime_names), None)
     if uv0 is None:
         uv0 = mesh.uv_layers.get(BIOME_UV_NAME)
     if uv0 is None:
-        uv0 = mesh.uv_layers.new(name="SW_AuthoringUV")
+        uv0 = _ensure_runtime_uv_layer(mesh, AUTHORING_UV_NAME)
+    uv0_name = uv0.name
 
-    runtime_uv = mesh.uv_layers.get(SURFACE_RUNTIME_UV_NAME)
-    if runtime_uv is not None and len(runtime_uv.data) != len(mesh.loops):
-        mesh.uv_layers.remove(runtime_uv)
-        runtime_uv = None
-    if runtime_uv is None:
-        runtime_uv = mesh.uv_layers.new(name=SURFACE_RUNTIME_UV_NAME)
+    surface_uv = _ensure_runtime_uv_layer(mesh, SURFACE_RUNTIME_UV_NAME)
+    scatter_uv0 = _ensure_runtime_uv_layer(mesh, SCATTER_RUNTIME_UV0_NAME)
+    scatter_uv1 = _ensure_runtime_uv_layer(mesh, SCATTER_RUNTIME_UV1_NAME)
+
+    scatter_words = [
+        _ensure_mesh_int_attribute(mesh, name, "FACE", 0)
+        for name in SCATTER_WORD_ATTRIBUTE_NAMES
+    ]
+    for index, attribute in enumerate(scatter_words):
+        if len(attribute.data) != len(mesh.polygons):
+            raise RuntimeError(f"Scatter mask {SCATTER_WORD_ATTRIBUTE_NAMES[index]} is invalid on {mesh.name}.")
 
     for polygon in mesh.polygons:
-        source_id = max(0, min(SURFACE_LIMIT - 1, int(surface_ids.data[polygon.index].value)))
-        target_id = max(0, min(SURFACE_LIMIT - 1, int(target_ids.data[polygon.index].value)))
-        encoded = ((source_id + 0.5) / float(SURFACE_LIMIT),
-                   (target_id + 0.5) / float(SURFACE_LIMIT))
-        for loop_index in polygon.loop_indices:
-            runtime_uv.data[loop_index].uv = encoded
+        polygon_index = polygon.index
+        source_id = max(0, min(SURFACE_LIMIT - 1, int(surface_ids.data[polygon_index].value)))
+        target_id = max(0, min(SURFACE_LIMIT - 1, int(target_ids.data[polygon_index].value)))
+        surface_pair = (
+            (source_id + 0.5) / float(SURFACE_LIMIT),
+            (target_id + 0.5) / float(SURFACE_LIMIT),
+        )
 
-    uv0_name = uv0.name
-    _reorder_uv_layers_for_godot(mesh, (uv0_name, SURFACE_RUNTIME_UV_NAME))
+        encoded_words = [
+            max(0, min(SCATTER_WORD_MAX, int(attribute.data[polygon_index].value)))
+            / float(SCATTER_WORD_MAX)
+            for attribute in scatter_words
+        ]
+        # glTF export flips V. Pre-invert the second component of each pair so
+        # Godot receives the original normalized UINT16 words in CUSTOM0 RGBA.
+        scatter_pair0 = (encoded_words[0], 1.0 - encoded_words[1])
+        scatter_pair1 = (encoded_words[2], 1.0 - encoded_words[3])
+
+        for loop_index in polygon.loop_indices:
+            surface_uv.data[loop_index].uv = surface_pair
+            scatter_uv0.data[loop_index].uv = scatter_pair0
+            scatter_uv1.data[loop_index].uv = scatter_pair1
+
+    _reorder_uv_layers_for_godot(
+        mesh,
+        (uv0_name, SURFACE_RUNTIME_UV_NAME, SCATTER_RUNTIME_UV0_NAME, SCATTER_RUNTIME_UV1_NAME),
+    )
     _set_active_uv_layer(mesh, uv0_name)
     mesh["swp_surface_runtime_uv_version"] = SURFACE_RUNTIME_VERSION
+    mesh["swp_scatter_runtime_uv_version"] = 1
     mesh.update()
 
 
@@ -2719,7 +2802,7 @@ class SWP_OT_PaintSurfaceBlend(bpy.types.Operator):
 class SWP_OT_PrepareSurfaceExport(bpy.types.Operator):
     bl_idname = "swp.prepare_surface_export"
     bl_label = "Prepare Surface Data for Godot"
-    bl_description = "Export UV0 unchanged, UV2 as primary/target Surface IDs, and COLOR0 as blend weight"
+    bl_description = "Prepare authoring UV, Surface IDs, Scatter masks, and COLOR0 blend data in one shared export pass"
     bl_options = {"REGISTER", "UNDO"}
 
     @classmethod
@@ -2746,7 +2829,7 @@ class SWP_OT_PrepareSurfaceExport(bpy.types.Operator):
             self.report({"ERROR"}, f"Surface export preparation failed: {exc}")
             return {"CANCELLED"}
         _select_only(context, meshes, meshes[0])
-        self.report({"INFO"}, f"Prepared {len(meshes)} mesh(es): UV0=authoring, UV2=Surface IDs, COLOR0=blend")
+        self.report({"INFO"}, f"Prepared {len(meshes)} mesh(es): UV0=authoring, UV1=Surface IDs, UV2-3=Scatter masks, COLOR0=Surface blend")
         return {"FINISHED"}
 
 
@@ -2828,7 +2911,7 @@ class SWP_PT_SurfaceWorkflowPanel(bpy.types.Panel):
         row = export.row(align=True)
         row.operator("swp.add_collision_suffix", text="Add -col")
         row.operator("swp.remove_collision_suffix", text="Remove -col")
-        export.label(text="UV0 is preserved. UV2 stores two Surface IDs; COLOR0 stores blend weight.")
+        export.label(text="UV0 = authoring; UV1 = Surface IDs; UV2-3 = Scatter masks; COLOR0 = blend weight.")
         export.label(text="glTF export: Vertex Colors = Active (SW_SurfaceBlend -> COLOR0).", icon="INFO")
 
         analysis = layout.box()
