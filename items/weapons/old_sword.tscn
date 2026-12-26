@@ -1,0 +1,270 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://items/weapons/weapon_melee.gd" id="1_wscript"]
+[ext_resource type="Resource" path="res://resources/items/weapons/old_sword.tres" id="2_wcfg"]
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_sword"]
+no_depth_test = true
+
+[sub_resource type="BoxMesh" id="BoxMesh_blade"]
+size = Vector3(0.26, 1, 0.055)
+
+[sub_resource type="PrismMesh" id="PrismMesh_tip"]
+size = Vector3(0.255, 0.26, 0.057)
+
+[sub_resource type="BoxMesh" id="BoxMesh_handle"]
+size = Vector3(0.125, 0.375, 0.055)
+
+[sub_resource type="BoxMesh" id="BoxMesh_guard"]
+size = Vector3(0.66, 0.175, 0.055)
+
+[sub_resource type="Animation" id="Animation_reset"]
+length = 0.001
+tracks/0/type = "value"
+tracks/0/imported = false
+tracks/0/enabled = true
+tracks/0/path = NodePath("Visual:position")
+tracks/0/interp = 1
+tracks/0/loop_wrap = true
+tracks/0/keys = {
+"times": PackedFloat32Array(0),
+"transitions": PackedFloat32Array(1),
+"update": 0,
+"values": [Vector3(0, 0, 0)]
+}
+tracks/1/type = "value"
+tracks/1/imported = false
+tracks/1/enabled = true
+tracks/1/path = NodePath("Visual:rotation")
+tracks/1/interp = 1
+tracks/1/loop_wrap = true
+tracks/1/keys = {
+"times": PackedFloat32Array(0),
+"transitions": PackedFloat32Array(1),
+"update": 0,
+"values": [Vector3(-4.3711392e-08, 1.5707964, 4.371139e-08)]
+}
+tracks/2/type = "value"
+tracks/2/imported = false
+tracks/2/enabled = true
+tracks/2/path = NodePath("HitBox:monitoring")
+tracks/2/interp = 1
+tracks/2/loop_wrap = true
+tracks/2/keys = {
+"times": PackedFloat32Array(0),
+"transitions": PackedFloat32Array(1),
+"update": 1,
+"values": [false]
+}
+
+[sub_resource type="Animation" id="Animation_attack_1"]
+resource_name = "attack_1"
+length = 0.2667
+tracks/0/type = "value"
+tracks/0/imported = false
+tracks/0/enabled = true
+tracks/0/path = NodePath("Visual:position")
+tracks/0/interp = 1
+tracks/0/loop_wrap = true
+tracks/0/keys = {
+"times": PackedFloat32Array(0, 0.1333, 0.2667),
+"transitions": PackedFloat32Array(1, 1, 1),
+"update": 0,
+"values": [Vector3(0, -0.096, 0.114), Vector3(-0.094, -0.007, -0.089), Vector3(0, 0, 0)]
+}
+tracks/1/type = "value"
+tracks/1/imported = false
+tracks/1/enabled = true
+tracks/1/path = NodePath("Visual:rotation")
+tracks/1/interp = 1
+tracks/1/loop_wrap = true
+tracks/1/keys = {
+"times": PackedFloat32Array(0, 0.1333, 0.2667),
+"transitions": PackedFloat32Array(1, 1, 1),
+"update": 0,
+"values": [Vector3(-4.3711392e-08, 1.5707964, 0.264242), Vector3(1.012291, 2.3771384, -1.9128809), Vector3(-4.3711392e-08, 1.5707964, 4.371139e-08)]
+}
+tracks/2/type = "value"
+tracks/2/imported = false
+tracks/2/enabled = true
+tracks/2/path = NodePath("HitBox:monitoring")
+tracks/2/interp = 1
+tracks/2/loop_wrap = true
+tracks/2/keys = {
+"times": PackedFloat32Array(0, 0.03, 0.1333, 0.2667),
+"transitions": PackedFloat32Array(1, 1, 1, 1),
+"update": 1,
+"values": [false, true, true, false]
+}
+
+[sub_resource type="Animation" id="Animation_attack_2"]
+resource_name = "attack_2"
+length = 0.3333
+tracks/0/type = "value"
+tracks/0/imported = false
+tracks/0/enabled = true
+tracks/0/path = NodePath("Visual:position")
+tracks/0/interp = 1
+tracks/0/loop_wrap = true
+tracks/0/keys = {
+"times": PackedFloat32Array(0, 0.1667, 0.3333),
+"transitions": PackedFloat32Array(1, 1, 1),
+"update": 0,
+"values": [Vector3(0, -0.141, 0.114), Vector3(0, -0.018, -0.307), Vector3(0, 0, 0)]
+}
+tracks/1/type = "value"
+tracks/1/imported = false
+tracks/1/enabled = true
+tracks/1/path = NodePath("Visual:rotation")
+tracks/1/interp = 1
+tracks/1/loop_wrap = true
+tracks/1/keys = {
+"times": PackedFloat32Array(0, 0.1667, 0.3333),
+"transitions": PackedFloat32Array(1, 1, 1),
+"update": 0,
+"values": [Vector3(-4.3711392e-08, 1.5707964, 0.264242), Vector3(-4.3711395e-08, 1.5707964, -1.5686249), Vector3(-4.3711392e-08, 1.5707964, 4.371139e-08)]
+}
+tracks/2/type = "value"
+tracks/2/imported = false
+tracks/2/enabled = true
+tracks/2/path = NodePath("HitBox:monitoring")
+tracks/2/interp = 1
+tracks/2/loop_wrap = true
+tracks/2/keys = {
+"times": PackedFloat32Array(0, 0.03, 0.1667, 0.3333),
+"transitions": PackedFloat32Array(1, 1, 1, 1),
+"update": 1,
+"values": [false, true, true, false]
+}
+
+[sub_resource type="Animation" id="Animation_charge"]
+resource_name = "charge"
+length = 0.0333
+loop_mode = 1
+tracks/0/type = "value"
+tracks/0/imported = false
+tracks/0/enabled = true
+tracks/0/path = NodePath("Visual:position")
+tracks/0/interp = 1
+tracks/0/loop_wrap = true
+tracks/0/keys = {
+"times": PackedFloat32Array(0.0333),
+"transitions": PackedFloat32Array(1),
+"update": 0,
+"values": [Vector3(0, 0.66876686, 0.11361741)]
+}
+tracks/1/type = "value"
+tracks/1/imported = false
+tracks/1/enabled = true
+tracks/1/path = NodePath("Visual:rotation")
+tracks/1/interp = 1
+tracks/1/loop_wrap = true
+tracks/1/keys = {
+"times": PackedFloat32Array(0.0333),
+"transitions": PackedFloat32Array(1),
+"update": 0,
+"values": [Vector3(-4.3711392e-08, 1.5707964, 0.264242)]
+}
+tracks/2/type = "value"
+tracks/2/imported = false
+tracks/2/enabled = true
+tracks/2/path = NodePath("HitBox:monitoring")
+tracks/2/interp = 1
+tracks/2/loop_wrap = true
+tracks/2/keys = {
+"times": PackedFloat32Array(0),
+"transitions": PackedFloat32Array(1),
+"update": 1,
+"values": [false]
+}
+
+[sub_resource type="Animation" id="Animation_idle"]
+resource_name = "idle"
+length = 0.4
+loop_mode = 1
+tracks/0/type = "value"
+tracks/0/imported = false
+tracks/0/enabled = true
+tracks/0/path = NodePath("Visual:position")
+tracks/0/interp = 1
+tracks/0/loop_wrap = true
+tracks/0/keys = {
+"times": PackedFloat32Array(0, 0.2, 0.4),
+"transitions": PackedFloat32Array(1, 1, 1),
+"update": 0,
+"values": [Vector3(0, 0, 0), Vector3(0, 0.09612024, 0), Vector3(0, 0, 0)]
+}
+tracks/1/type = "value"
+tracks/1/imported = false
+tracks/1/enabled = true
+tracks/1/path = NodePath("HitBox:monitoring")
+tracks/1/interp = 1
+tracks/1/loop_wrap = true
+tracks/1/keys = {
+"times": PackedFloat32Array(0),
+"transitions": PackedFloat32Array(1),
+"update": 1,
+"values": [false]
+}
+
+[sub_resource type="AnimationLibrary" id="AnimationLibrary_sword"]
+_data = {
+&"RESET": SubResource("Animation_reset"),
+&"attack_1": SubResource("Animation_attack_1"),
+&"attack_2": SubResource("Animation_attack_2"),
+&"charge": SubResource("Animation_charge"),
+&"idle": SubResource("Animation_idle")
+}
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_hitbox"]
+size = Vector3(0.13221161, 0.37274402, 0.028695986)
+
+[node name="OldSword" type="Node3D" node_paths=PackedStringArray("hit_box")]
+script = ExtResource("1_wscript")
+weapon_config = ExtResource("2_wcfg")
+hit_box = NodePath("HitBox")
+
+[node name="Visual" type="Node3D" parent="."]
+transform = Transform3D(-2.1855696e-08, -2.1855694e-08, 0.5, 2.1855694e-08, 0.5, 2.1855696e-08, -0.5, 2.1855696e-08, -2.1855694e-08, 0, 0, 0)
+
+[node name="Blade" type="MeshInstance3D" parent="Visual"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.78131616, 0)
+material_override = SubResource("StandardMaterial3D_sword")
+mesh = SubResource("BoxMesh_blade")
+
+[node name="Tip" type="MeshInstance3D" parent="Visual"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.4100422, 0)
+material_override = SubResource("StandardMaterial3D_sword")
+mesh = SubResource("PrismMesh_tip")
+
+[node name="Handle" type="MeshInstance3D" parent="Visual"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.023531348, 0)
+material_override = SubResource("StandardMaterial3D_sword")
+mesh = SubResource("BoxMesh_handle")
+
+[node name="Guard" type="MeshInstance3D" parent="Visual"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.24823624, 0)
+material_override = SubResource("StandardMaterial3D_sword")
+mesh = SubResource("BoxMesh_guard")
+
+[node name="RemoteTransform3D" type="RemoteTransform3D" parent="Visual"]
+remote_path = NodePath("../../HitBox")
+update_scale = false
+
+[node name="AnimationPlayer" type="AnimationPlayer" parent="."]
+libraries/ = SubResource("AnimationLibrary_sword")
+autoplay = &"RESET"
+playback_default_blend_time = 0.1
+
+[node name="HitBox" type="Area3D" parent="."]
+transform = Transform3D(-4.3711395e-08, -4.3711385e-08, 1.0000002, 4.3711392e-08, 0.99999994, 4.3711402e-08, -1.0000001, 4.371139e-08, -4.37114e-08, 0, 0, 0)
+collision_layer = 0
+collision_mask = 5
+input_ray_pickable = false
+monitoring = false
+monitorable = false
+priority = 10
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="HitBox"]
+transform = Transform3D(1, 0, 0, 0, 1, 1.642028e-15, 0, 1.642028e-15, 1, -0.0008076485, 0.5842643, 8.376696e-05)
+shape = SubResource("BoxShape3D_hitbox")

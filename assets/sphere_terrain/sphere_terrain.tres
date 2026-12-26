@@ -1,0 +1,26 @@
+[gd_resource type="ShaderMaterial" format=3 uid="uid://bof68s6xpru2u"]
+
+[ext_resource type="Shader" uid="uid://c1rdwj0xw2ufd" path="res://assets/sphere_terrain/sphere_terrain.gdshader" id="1_8bt7a"]
+[ext_resource type="Texture2D" uid="uid://c8qa6gsq7f05d" path="res://assets/sphere_terrain/grass_mud_road_mask.png" id="2_ra233"]
+[ext_resource type="Texture2D" uid="uid://do68smckklwyh" path="res://assets/sphere_terrain/grass_mud.bmp" id="2_u4bdk"]
+[ext_resource type="Texture2D" uid="uid://dktum724mkhin" path="res://assets/sphere_terrain/snow_ground_snow_swamp_mask.png" id="3_srovl"]
+[ext_resource type="Texture2D" uid="uid://yfnmym1kem2i" path="res://assets/sphere_terrain/grass.bmp" id="3_v2mdp"]
+[ext_resource type="Texture2D" uid="uid://dcgi0atbkomy1" path="res://assets/sphere_terrain/mud.bmp" id="6_4a74c"]
+[ext_resource type="Texture2D" uid="uid://7basefogtv0n" path="res://assets/sphere_terrain/road.bmp" id="7_sb2xi"]
+[ext_resource type="Texture2D" uid="uid://bo1lru8occxj5" path="res://assets/sphere_terrain/snow_ground.bmp" id="8_p44b0"]
+[ext_resource type="Texture2D" uid="uid://cae43vfcedlc7" path="res://assets/sphere_terrain/snow.bmp" id="9_7gf0j"]
+[ext_resource type="Texture2D" uid="uid://drkg5flog7gmn" path="res://assets/sphere_terrain/swamp.bmp" id="10_sfyvk"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_8bt7a")
+shader_parameter/masks_01 = ExtResource("2_ra233")
+shader_parameter/masks_02 = ExtResource("3_srovl")
+shader_parameter/grass_tex = ExtResource("3_v2mdp")
+shader_parameter/grass_mud_tex = ExtResource("2_u4bdk")
+shader_parameter/mud_tex = ExtResource("6_4a74c")
+shader_parameter/road_tex = ExtResource("7_sb2xi")
+shader_parameter/snow_ground_tex = ExtResource("8_p44b0")
+shader_parameter/snow_tex = ExtResource("9_7gf0j")
+shader_parameter/swamp_tex = ExtResource("10_sfyvk")
+shader_parameter/tiling = 2400.0

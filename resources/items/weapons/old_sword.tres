@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="WeaponData" load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://resources/items/weapon_data.gd" id="1_wdata"]
+[ext_resource type="Resource" path="res://resources/skills/attacks/old_sword_attack_1.tres" id="2_atk1"]
+[ext_resource type="Resource" path="res://resources/skills/attacks/old_sword_attack_2.tres" id="3_atk2"]
+
+[resource]
+script = ExtResource("1_wdata")
+weapon_name = "Старый меч"
+description = "Простой стальной меч."
+category = 0
+attack_cooldown = 0.3
+charge_speed = 0.5
+cost_attack = 10
+can_block = true
+attack1 = ExtResource("2_atk1")
+attack2 = ExtResource("3_atk2")
