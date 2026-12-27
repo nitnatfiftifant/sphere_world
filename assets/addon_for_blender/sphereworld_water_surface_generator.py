@@ -1,34 +1,29 @@
 bl_info = {
     "name": "SphereWorld Water Surface Generator",
     "author": "SphereWorld",
-    "version": (0, 8, 0),
+    "version": (1, 0, 0),
     "blender": (4, 5, 0),
     "location": "View3D > Sidebar > SW Water",
     "description": "Reconstruct water surfaces from painted SphereWorld regions",
     "category": "3D View",
 }
 
-"""SphereWorld Water Surface Generator 0.8.0
+"""SphereWorld Water Surface Generator 1.0.0
 
-The region attribute is a footprint, not a finished water mesh.
+Painted faces define the footprint of the water surface. The source terrain is
+kept as a local geometric constraint rather than projected onto one radial
+shell. A constrained harmonic relaxation smooths the radial water level inside
+each connected region while enforcing both a minimum centerward offset and a
+maximum clearance from the original terrain. Different parts of one region can
+settle at different local levels instead of forming one planet-centered sheet.
 
-This version deliberately avoids QuadriFlow. QuadriFlow rejected the user's
-main region because its boundary graph was branched, failed on another region,
-and returned inconsistent boundaries on tiny patches.
-
-Generation:
-- Read all evaluated faces carrying SW_WaterRegionID > 0.
-- Split only by edge connectivity. Boundary vertices are NOT required to have
-  degree two; branches, holes and multiple boundary loops are allowed.
-- Subdivide the region triangles using shared edge midpoints.
-- Pin every vertex on an open or non-manifold region edge.
-- Relax only interior vertices toward the harmonic/minimal-surface solution.
-  This is the actual reconstruction step: interior terrain relief is removed
-  while the painted shoreline remains fixed.
-- Combine every processed component into one output object.
-
-This is an open water surface preview. It is not a closed volume, a physical
-fluid simulation, or an exact underwater-containment representation.
+The shoreline is smoothed tangentially in 3D while preserving each boundary
+vertex's original radial distance. The initial offset follows local terrain
+vertex normals oriented toward the planet center; local level relaxation is
+then radial and bounded. Branch junctions and chain endpoints stay fixed. The
+output is one mesh object containing every generated region. Face winding
+points toward the SphereWorld center. Output is an open water surface, not a
+closed volume or a fluid simulation.
 """
 
 import bpy
@@ -214,148 +209,263 @@ def _subdivide_triangles(vertices, faces, levels):
     return current_vertices, current_faces
 
 
-def _find_boundary_vertices(faces):
+def _boundary_graph(faces):
+    """Return boundary adjacency and edge-incidence statistics."""
     incidence = _edge_incidence(faces)
     boundary_edges = [edge for edge, count in incidence.items() if count == 1]
     nonmanifold_edges = [edge for edge, count in incidence.items() if count > 2]
-    pinned = set()
-    for a, b in boundary_edges + nonmanifold_edges:
-        pinned.add(a)
-        pinned.add(b)
-    return pinned, len(boundary_edges), len(nonmanifold_edges)
+    graph = defaultdict(set)
+    for a, b in boundary_edges:
+        graph[a].add(b)
+        graph[b].add(a)
+    # Non-manifold edges are treated as boundary constraints too, but are not
+    # allowed to create arbitrary smoothing connections through a junction.
+    for a, b in nonmanifold_edges:
+        graph[a].add(b)
+        graph[b].add(a)
+    return graph, len(boundary_edges), len(nonmanifold_edges)
 
 
-def _build_neighbors(vertex_count, faces):
-    neighbors = [set() for _ in range(vertex_count)]
-    for a, b, c in faces:
-        neighbors[a].update((b, c))
-        neighbors[b].update((a, c))
-        neighbors[c].update((a, b))
-    return [tuple(sorted(items)) for items in neighbors]
-
-
-def _harmonic_relax(vertices, faces, pinned, iterations, strength):
-    """Move interior vertices toward the fixed-boundary harmonic surface."""
-    if iterations <= 0:
-        return list(vertices)
-
-    neighbors = _build_neighbors(len(vertices), faces)
+def _smooth_boundary_positions(vertices, faces, iterations, strength=0.32):
+    """Smooth the shoreline tangentially while preserving each point's radius."""
+    original = list(vertices)
     current = list(vertices)
+    if iterations <= 0:
+        return current, 0.0, 0.0, 0
+
+    graph, _, _ = _boundary_graph(faces)
+    eligible = {
+        index: tuple(sorted(neighbors))
+        for index, neighbors in graph.items()
+        if len(neighbors) == 2
+    }
+    if not eligible:
+        return current, 0.0, 0.0, 0
+
+    strength = max(0.01, min(0.8, float(strength)))
+    mu = -strength / (1.0 - 0.1 * strength)
+    original_radii = [_v_length(point) for point in original]
+
+    def taubin_pass(source, factor):
+        updated = list(source)
+        for index, neighbors in eligible.items():
+            average = _v_mul(_v_add(source[neighbors[0]], source[neighbors[1]]), 0.5)
+            radial = _v_normalize(original[index])
+            delta = _v_sub(average, source[index])
+            tangent_delta = _v_sub(delta, _v_mul(radial, _v_dot(delta, radial)))
+            candidate = _v_add(source[index], _v_mul(tangent_delta, factor))
+            direction = _v_normalize(candidate)
+            if _v_length(direction) > 1.0e-12:
+                updated[index] = _v_mul(direction, original_radii[index])
+        return updated
 
     for _ in range(iterations):
-        updated = list(current)
-        for index, adjacent in enumerate(neighbors):
-            if index in pinned or not adjacent:
-                continue
-            sx = sy = sz = 0.0
-            for neighbor_index in adjacent:
-                point = current[neighbor_index]
-                sx += point[0]
-                sy += point[1]
-                sz += point[2]
-            inv_count = 1.0 / len(adjacent)
-            average = (sx * inv_count, sy * inv_count, sz * inv_count)
-            point = current[index]
-            updated[index] = (
-                point[0] + strength * (average[0] - point[0]),
-                point[1] + strength * (average[1] - point[1]),
-                point[2] + strength * (average[2] - point[2]),
-            )
-        current = updated
+        current = taubin_pass(current, strength)
+        current = taubin_pass(current, mu)
 
-    return current
+    displacements = [_v_length(_v_sub(current[i], original[i])) for i in eligible]
+    return current, (
+        sum(displacements) / len(displacements) if displacements else 0.0
+    ), max(displacements, default=0.0), len(eligible)
 
 
-def _compute_vertex_normals(vertices, faces):
-    normals = [[0.0, 0.0, 0.0] for _ in vertices]
-    for a, b, c in faces:
+def _compute_center_facing_vertex_normals(vertices, faces):
+    """Area-weighted vertex normals oriented toward the SphereWorld center."""
+    accumulated = [(0.0, 0.0, 0.0) for _ in vertices]
+    for face in faces:
+        if len(face) != 3:
+            continue
+        a, b, c = face
         pa, pb, pc = vertices[a], vertices[b], vertices[c]
-        ab = _v_sub(pb, pa)
-        ac = _v_sub(pc, pa)
-        # Area-weighted face normal.
-        nx = ab[1] * ac[2] - ab[2] * ac[1]
-        ny = ab[2] * ac[0] - ab[0] * ac[2]
-        nz = ab[0] * ac[1] - ab[1] * ac[0]
-        for index in (a, b, c):
-            normals[index][0] += nx
-            normals[index][1] += ny
-            normals[index][2] += nz
-    return [_v_normalize(tuple(normal)) for normal in normals]
+        normal = _cross(_v_sub(pb, pa), _v_sub(pc, pa))
+        centroid = _v_mul(_v_add(_v_add(pa, pb), pc), 1.0 / 3.0)
+        if _v_dot(normal, _v_mul(centroid, -1.0)) < 0.0:
+            normal = _v_mul(normal, -1.0)
+        for index in face:
+            accumulated[index] = _v_add(accumulated[index], normal)
+
+    result = []
+    for index, value in enumerate(accumulated):
+        normal = _v_normalize(value)
+        inward = _v_mul(vertices[index], -1.0)
+        if _v_length(normal) <= 1.0e-12:
+            normal = _v_normalize(inward)
+        elif _v_dot(normal, inward) < 0.0:
+            normal = _v_mul(normal, -1.0)
+        result.append(normal)
+    return result
 
 
-def _reconstruct_component(
-    source_vertices,
-    source_faces,
-    subdivision_levels,
-    smoothing_iterations,
-    smoothing_strength,
-    normal_offset,
-):
-    """Create a denser membrane, relax it to the harmonic surface, keep shore fixed."""
-    source_pinned, source_boundary_edges, source_nonmanifold_edges, branched_vertices = _boundary_summary(source_faces)
-    if source_boundary_edges == 0 and source_nonmanifold_edges == 0:
-        raise ValueError("component has no shoreline boundary")
+def _build_weighted_vertex_adjacency(vertices, faces):
+    """Create symmetric inverse-edge-length weights for scalar relaxation."""
+    neighbors = [dict() for _ in vertices]
+    for face in faces:
+        for a, b in _triangle_edges(face):
+            length = _v_length(_v_sub(vertices[a], vertices[b]))
+            weight = 1.0 / max(length, 1.0e-6)
+            if weight > neighbors[a].get(b, 0.0):
+                neighbors[a][b] = weight
+                neighbors[b][a] = weight
+    return neighbors
 
-    refined_vertices, refined_faces = _subdivide_triangles(
-        source_vertices,
-        source_faces,
-        subdivision_levels,
-    )
-    pinned, refined_boundary_edges, refined_nonmanifold_edges = _find_boundary_vertices(refined_faces)
-    if not pinned:
-        raise RuntimeError("could not identify shoreline vertices after subdivision")
 
-    before = list(refined_vertices)
-    relaxed = _harmonic_relax(
-        refined_vertices,
-        refined_faces,
-        pinned,
-        smoothing_iterations,
-        smoothing_strength,
-    )
+def _relax_local_water_level(vertices, faces, surface_offset, maximum_clearance, iterations, strength):
+    """Locally level radial height under the terrain as a bounded obstacle.
 
-    if normal_offset != 0.0:
-        normals = _compute_vertex_normals(relaxed, refined_faces)
-        relaxed = [
-            _v_add(point, _v_mul(normal, normal_offset))
-            for point, normal in zip(relaxed, normals)
-        ]
+    The already-offset source surface supplies a per-vertex upper bound.
+    Boundary values stay fixed. Interior values are relaxed toward a local
+    harmonic average and clamped to the remaining inward-clearance budget, so
+    each region can form local levels instead of one component-wide sphere.
+    """
+    graph, boundary_edges, nonmanifold_edges = _boundary_graph(faces)
+    boundary = set(graph)
+    if not boundary:
+        raise ValueError("could not identify the painted shoreline boundary")
 
-    displacement = [
-        _v_length(_v_sub(after, original))
-        for original, after in zip(before, relaxed)
-    ]
-    mean_displacement = sum(displacement) / len(displacement) if displacement else 0.0
-    max_displacement = max(displacement, default=0.0)
+    source_radii = [_v_length(point) for point in vertices]
+    upper = [radius - float(surface_offset) for radius in source_radii]
+    lower = [value - max(0.0, float(maximum_clearance)) for value in upper]
+    level = list(upper)
+    adjacency = _build_weighted_vertex_adjacency(vertices, faces)
+    strength = max(0.01, min(1.0, float(strength)))
 
+    for _ in range(max(0, int(iterations))):
+        updated = list(level)
+        for index, weighted_neighbors in enumerate(adjacency):
+            if index in boundary or not weighted_neighbors:
+                continue
+            total_weight = 0.0
+            weighted_sum = 0.0
+            for neighbor, weight in weighted_neighbors.items():
+                total_weight += weight
+                weighted_sum += level[neighbor] * weight
+            if total_weight <= 1.0e-12:
+                continue
+            average = weighted_sum / total_weight
+            candidate = level[index] + strength * (average - level[index])
+            updated[index] = min(upper[index], max(lower[index], candidate))
+        level = updated
+
+    relaxation_depths = [max(0.0, upper[i] - level[i]) for i in range(len(level))]
+    total_clearances = [source_radii[i] - level[i] for i in range(len(level))]
+    return {
+        "radii": level,
+        "boundary_edges": boundary_edges,
+        "nonmanifold_edges": nonmanifold_edges,
+        "relaxed_vertices": sum(1 for value in relaxation_depths if value > 1.0e-5),
+        "mean_relaxation": sum(relaxation_depths) / len(relaxation_depths) if relaxation_depths else 0.0,
+        "max_relaxation": max(relaxation_depths, default=0.0),
+        "mean_clearance": sum(total_clearances) / len(total_clearances) if total_clearances else 0.0,
+        "max_clearance": max(total_clearances, default=0.0),
+    }
+
+
+def _cross(a, b):
     return (
-        relaxed,
-        refined_faces,
-        len(source_faces),
-        source_boundary_edges,
-        source_nonmanifold_edges,
-        branched_vertices,
-        refined_boundary_edges,
-        refined_nonmanifold_edges,
-        mean_displacement,
-        max_displacement,
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
     )
 
 
-def _boundary_summary(faces):
-    incidence = _edge_incidence(faces)
-    boundary_edges = [edge for edge, count in incidence.items() if count == 1]
-    nonmanifold_edges = [edge for edge, count in incidence.items() if count > 2]
-    degree = defaultdict(int)
-    for a, b in boundary_edges:
-        degree[a] += 1
-        degree[b] += 1
-    branched = sum(1 for value in degree.values() if value != 2)
-    pinned = set()
-    for a, b in boundary_edges + nonmanifold_edges:
-        pinned.add(a)
-        pinned.add(b)
-    return pinned, len(boundary_edges), len(nonmanifold_edges), branched
+def _triangle_area_twice(a, b, c):
+    return _v_length(_cross(_v_sub(b, a), _v_sub(c, a)))
+
+
+def _generate_local_water_component(
+    source_vertices, source_faces, subdivision_levels, surface_offset,
+    maximum_clearance, relaxation_iterations, relaxation_strength,
+    boundary_smoothing_iterations, boundary_smoothing_strength,
+):
+    """Generate a locally leveled water surface constrained by source terrain."""
+    source_graph, source_boundary_edges, source_nonmanifold_edges = _boundary_graph(source_faces)
+    if source_boundary_edges == 0 and source_nonmanifold_edges == 0:
+        raise ValueError("component has no shoreline boundary; local water level is undefined")
+
+    refined_vertices, refined_faces = _subdivide_triangles(source_vertices, source_faces, subdivision_levels)
+    if not refined_faces:
+        raise ValueError("component has no triangles after subdivision")
+
+    shoreline_vertices, boundary_mean, boundary_max, smoothed_boundary_count = _smooth_boundary_positions(
+        refined_vertices, refined_faces, boundary_smoothing_iterations, boundary_smoothing_strength
+    )
+    center_normals = _compute_center_facing_vertex_normals(refined_vertices, refined_faces)
+    offset_base_vertices = [
+        _v_add(point, _v_mul(center_normals[index], float(surface_offset)))
+        for index, point in enumerate(shoreline_vertices)
+    ]
+    # The normal offset is applied first. The constrained relaxation then has
+    # only the remaining clearance budget, so total inward displacement stays
+    # bounded by Maximum Surface Clearance.
+    extra_clearance = max(0.0, float(maximum_clearance) - float(surface_offset))
+    level_result = _relax_local_water_level(
+        offset_base_vertices, refined_faces, 0.0, extra_clearance,
+        relaxation_iterations, relaxation_strength,
+    )
+
+    output_vertices = []
+    for index, point in enumerate(offset_base_vertices):
+        direction = _v_normalize(point)
+        if _v_length(direction) <= 1.0e-12:
+            raise ValueError(f"vertex {index} has no valid radial direction")
+        radial_delta = level_result["radii"][index] - _v_length(point)
+        output_vertices.append(_v_add(point, _v_mul(direction, radial_delta)))
+
+    output_faces = []
+    seen_faces = set()
+    dropped_faces = 0
+    for source_face in refined_faces:
+        face = tuple(source_face)
+        if len(set(face)) != 3:
+            dropped_faces += 1
+            continue
+        pa, pb, pc = (output_vertices[index] for index in face)
+        if _triangle_area_twice(pa, pb, pc) <= 1.0e-10:
+            dropped_faces += 1
+            continue
+        normal = _cross(_v_sub(pb, pa), _v_sub(pc, pa))
+        centroid = _v_mul(_v_add(_v_add(pa, pb), pc), 1.0 / 3.0)
+        if _v_dot(normal, _v_mul(centroid, -1.0)) < 0.0:
+            face = (face[0], face[2], face[1])
+        canonical = tuple(sorted(face))
+        if canonical in seen_faces:
+            dropped_faces += 1
+            continue
+        seen_faces.add(canonical)
+        output_faces.append(face)
+
+    if not output_faces:
+        raise ValueError("local surface relaxation produced no valid faces")
+
+    used_vertices = sorted({index for face in output_faces for index in face})
+    if len(used_vertices) != len(output_vertices):
+        compact = {old: new for new, old in enumerate(used_vertices)}
+        output_vertices = [output_vertices[index] for index in used_vertices]
+        output_faces = [tuple(compact[index] for index in face) for face in output_faces]
+
+    clearances = [
+        _v_length(_v_sub(refined_vertices[source_index], output_vertices[output_index]))
+        for output_index, source_index in enumerate(used_vertices)
+    ]
+    return {
+        "vertices": output_vertices,
+        "faces": output_faces,
+        "source_triangles": len(source_faces),
+        "source_boundary_edges": source_boundary_edges,
+        "source_nonmanifold_edges": source_nonmanifold_edges,
+        "boundary_vertices": len(source_graph),
+        "smoothed_boundary_vertices": smoothed_boundary_count,
+        "boundary_smoothing_mean": boundary_mean,
+        "boundary_smoothing_max": boundary_max,
+        "relaxed_vertices": level_result["relaxed_vertices"],
+        "mean_relaxation": level_result["mean_relaxation"],
+        "max_relaxation": level_result["max_relaxation"],
+        "mean_clearance": sum(clearances) / len(clearances) if clearances else 0.0,
+        "max_clearance": max(clearances, default=0.0),
+        "min_clearance": min(clearances, default=0.0),
+        "refined_nonmanifold_edges": level_result["nonmanifold_edges"],
+        "dropped_faces": dropped_faces,
+    }
 
 
 # -----------------------------------------------------------------------------
@@ -629,12 +739,13 @@ def _create_output(context, root, output_vertices, output_faces, face_region_ids
     obj.matrix_basis.identity()
     obj[GENERATED_FLAG] = True
     obj[GENERATED_ROOT_KEY] = root.name_full
-    obj["sww_water_surface_schema"] = 2
+    obj["sww_water_surface_schema"] = 3
     obj["sww_water_surface_source"] = str(root.get(PLANET_NAME_KEY, ""))
 
     mesh.materials.append(_ensure_water_material())
     for polygon in mesh.polygons:
         polygon.material_index = 0
+        polygon.use_smooth = True
     obj.display_type = "TEXTURED"
     return obj
 
@@ -647,38 +758,45 @@ def _create_output(context, root, output_vertices, output_faces, face_region_ids
 class SWWG_OT_GenerateSurface(bpy.types.Operator):
     bl_idname = "swwg.generate_surface"
     bl_label = "Generate Water Surface"
-    bl_description = "Reconstruct all painted water regions as one smoothed surface mesh"
+    bl_description = "Generate locally leveled surfaces from all painted water regions"
     bl_options = {"REGISTER", "UNDO"}
 
     subdivision_levels: IntProperty(
         name="Subdivision Levels",
-        description="Uniformly subdivide the footprint before reconstruction; each level creates four times as many triangles",
+        description="Increase shoreline resolution before smoothing; each level creates four times as many triangles",
         default=1,
         min=0,
         max=2,
     )
-    smoothing_iterations: IntProperty(
-        name="Flattening Iterations",
-        description="Iterations of fixed-boundary harmonic relaxation; more iterations flatten deeper interior relief",
-        default=160,
-        min=0,
-        max=1000,
+    boundary_smoothing_iterations: IntProperty(
+        name="Shoreline Smoothing",
+        description="Softens the painted contour locally along the planet surface; endpoints and branch junctions stay fixed",
+        default=8, min=0, max=40,
     )
-    smoothing_strength: FloatProperty(
+    boundary_smoothing_strength: FloatProperty(
+        name="Shoreline Smoothing Strength",
+        description="Amount of local tangent-space contour smoothing per iteration",
+        default=0.32, min=0.01, max=0.8, precision=2,
+    )
+    surface_offset: FloatProperty(
+        name="Centerward Surface Offset",
+        description="Minimum offset along the local terrain normal, oriented toward the planet center",
+        default=0.25, min=0.0, max=100.0, precision=3,
+    )
+    maximum_surface_clearance: FloatProperty(
+        name="Maximum Surface Clearance",
+        description="Approximate maximum total inward clearance from the source terrain, including the normal offset",
+        default=8.0, min=0.0, max=1000.0, precision=2,
+    )
+    surface_relaxation_iterations: IntProperty(
+        name="Water Level Relaxation",
+        description="Number of local constrained relaxation passes",
+        default=64, min=0, max=512,
+    )
+    surface_relaxation_strength: FloatProperty(
         name="Relaxation Strength",
-        description="Per-iteration movement toward the neighbor average; values below 1 are stable for this explicit solver",
-        default=0.65,
-        min=0.05,
-        max=0.95,
-        precision=2,
-    )
-    normal_offset: FloatProperty(
-        name="Surface Offset",
-        description="Offset the reconstructed surface along its final vertex normals, in SphereWorld units",
-        default=0.25,
-        min=-100.0,
-        max=100.0,
-        precision=3,
+        description="Blend toward the local harmonic water level on each pass",
+        default=0.65, min=0.01, max=1.0, precision=2,
     )
     max_generated_faces: IntProperty(
         name="Maximum Generated Faces",
@@ -697,6 +815,8 @@ class SWWG_OT_GenerateSurface(bpy.types.Operator):
             if context.mode != "OBJECT":
                 raise RuntimeError("Switch to Object Mode before generating water.")
             root, planet = _resolve_world_and_planet(context)
+            if self.maximum_surface_clearance + 1.0e-6 < self.surface_offset:
+                raise ValueError("Maximum Surface Clearance must be greater than or equal to Centerward Surface Offset.")
             positions, region_triangles, source_face_counts = _read_region_mesh(context, root, planet)
             if not region_triangles:
                 raise RuntimeError(f"No faces with {REGION_ATTRIBUTE} > 0 were found on evaluated Planet Surface.")
@@ -709,11 +829,14 @@ class SWWG_OT_GenerateSurface(bpy.types.Operator):
                 "SPHEREWORLD WATER SURFACE GENERATION REPORT",
                 f"World root: {root.name}",
                 f"Planet mesh: {planet.name}",
-                "Algorithm: shared-edge subdivision + fixed-shoreline harmonic surface reconstruction",
+                "Algorithm: local constrained harmonic relaxation + tangent-space shoreline smoothing",
                 f"Subdivision levels: {self.subdivision_levels}",
-                f"Flattening iterations: {self.smoothing_iterations}",
-                f"Relaxation strength: {self.smoothing_strength:.2f}",
-                f"Normal offset: {self.normal_offset:.4f}",
+                f"Shoreline smoothing iterations: {self.boundary_smoothing_iterations}",
+                f"Shoreline smoothing strength: {self.boundary_smoothing_strength:.2f}",
+                f"Centerward surface offset: {self.surface_offset:.4f}",
+                f"Maximum surface clearance: {self.maximum_surface_clearance:.3f}",
+                f"Water level relaxation iterations: {self.surface_relaxation_iterations}",
+                f"Relaxation strength: {self.surface_relaxation_strength:.2f}",
                 f"Evaluated source vertices: {len(positions)}",
                 "",
                 "REGION / COMPONENT RESULTS",
@@ -743,56 +866,62 @@ class SWWG_OT_GenerateSurface(bpy.types.Operator):
                         comp_vertices, comp_faces, _source_pinned, _boundary_edges, _nonmanifold_edges, _branched = _extract_component(
                             positions, triangles, face_indices
                         )
-                        result = _reconstruct_component(
+                        result = _generate_local_water_component(
                             comp_vertices,
                             comp_faces,
                             self.subdivision_levels,
-                            self.smoothing_iterations,
-                            self.smoothing_strength,
-                            self.normal_offset,
+                            self.surface_offset,
+                            self.maximum_surface_clearance,
+                            self.surface_relaxation_iterations,
+                            self.surface_relaxation_strength,
+                            self.boundary_smoothing_iterations,
+                            self.boundary_smoothing_strength,
                         )
-                        (
-                            rebuilt_vertices,
-                            rebuilt_faces,
-                            source_triangle_count,
-                            source_boundary_edges,
-                            source_nonmanifold_edges,
-                            branched_vertices,
-                            rebuilt_boundary_edges,
-                            rebuilt_nonmanifold_edges,
-                            mean_displacement,
-                            max_displacement,
-                        ) = result
 
-                        anticipated_total = total_output_faces + len(rebuilt_faces)
+                        anticipated_total = total_output_faces + len(result["faces"])
                         if anticipated_total > self.max_generated_faces:
                             raise RuntimeError(
                                 f"face limit exceeded ({anticipated_total} > {self.max_generated_faces}); "
                                 "reduce Subdivision Levels"
                             )
 
-                        output_vertices.extend(rebuilt_vertices)
-                        output_faces.extend(tuple(vertex_offset + index for index in face) for face in rebuilt_faces)
-                        count = len(rebuilt_faces)
+                        output_vertices.extend(result["vertices"])
+                        output_faces.extend(
+                            tuple(vertex_offset + index for index in face)
+                            for face in result["faces"]
+                        )
+                        count = len(result["faces"])
                         face_region_ids.extend([region_id] * count)
                         face_component_ids.extend([component_serial] * count)
 
                         warning_parts = []
-                        if source_nonmanifold_edges:
-                            warning_parts.append(f"source non-manifold edges={source_nonmanifold_edges} (pinned)")
-                        if branched_vertices:
-                            warning_parts.append(f"branched boundary vertices={branched_vertices} (pinned, not skipped)")
-                        if rebuilt_nonmanifold_edges:
-                            warning_parts.append(f"refined non-manifold edges={rebuilt_nonmanifold_edges}")
-                        warning = "; ".join(warning_parts) if warning_parts else "boundary graph valid"
+                        if result["source_nonmanifold_edges"]:
+                            warning_parts.append(
+                                f"source non-manifold edges={result['source_nonmanifold_edges']}"
+                            )
+                        if result["refined_nonmanifold_edges"]:
+                            warning_parts.append(
+                                f"refined non-manifold edges={result['refined_nonmanifold_edges']}"
+                            )
+                        if result["smoothed_boundary_vertices"] == 0:
+                            warning_parts.append("shoreline boundary had no degree-two vertices available for smoothing")
+                        warning = "; ".join(warning_parts) if warning_parts else "local constrained surface valid"
 
                         report.append(
-                            f"  Component {local_index}: OK, source triangles={source_triangle_count}, "
-                            f"source boundary edges={source_boundary_edges}, branched vertices={branched_vertices}, "
-                            f"source non-manifold edges={source_nonmanifold_edges}, output faces={count}, "
-                            f"output boundary edges={rebuilt_boundary_edges}, "
-                            f"mean reconstruction displacement={mean_displacement:.5f}, "
-                            f"max={max_displacement:.5f}; {warning}"
+                            f"  Component {local_index}: OK, source triangles={result['source_triangles']}, "
+                            f"source boundary edges={result['source_boundary_edges']}, "
+                            f"source non-manifold edges={result['source_nonmanifold_edges']}, "
+                            f"boundary vertices={result['boundary_vertices']}, "
+                            f"smoothed shoreline vertices={result['smoothed_boundary_vertices']}, "
+                            f"shoreline shift mean/max={result['boundary_smoothing_mean']:.5f}/"
+                            f"{result['boundary_smoothing_max']:.5f}, "
+                            f"relaxed vertices={result['relaxed_vertices']}, "
+                            f"mean/max relaxation below offset={result['mean_relaxation']:.5f}/"
+                            f"{result['max_relaxation']:.5f}, "
+                            f"mean/min/max terrain clearance={result['mean_clearance']:.5f}/"
+                            f"{result['min_clearance']:.5f}/{result['max_clearance']:.5f}, "
+                            f"refined non-manifold edges={result['refined_nonmanifold_edges']}, "
+                            f"dropped faces={result['dropped_faces']}, output faces={count}; {warning}"
                         )
                         total_output_faces += count
                         region_output_faces += count
@@ -826,10 +955,12 @@ class SWWG_OT_GenerateSurface(bpy.types.Operator):
                 "",
                 "Notes:",
                 "- All region IDs greater than zero are processed.",
-                "- Disconnected islands are combined into one output object.",
-                "- Branching boundary vertices are pinned instead of rejected.",
-                "- Interior vertices converge toward a harmonic/minimal-surface solution bounded by the shoreline.",
-                "- No QuadriFlow operator is used.",
+                "- Disconnected components share one output object and relax independently.",
+                "- Each vertex is constrained by its local source-terrain radius; no component-wide spherical projection is used.",
+                "- The free surface is locally levelled by constrained harmonic relaxation and cannot exceed Maximum Surface Clearance.",
+                "- Shoreline smoothing is tangential and preserves each boundary vertex's radius.",
+                "- Positive Centerward Surface Offset is applied along local terrain normals oriented toward the SphereWorld root.",
+                "- Face winding points toward the planet center and polygons use smooth shading.",
                 "- The output is an open surface, not a closed water volume or collision mesh.",
             ))
             _write_report("\n".join(report))
@@ -914,15 +1045,18 @@ class SWWG_PT_WaterSurfaceGenerator(bpy.types.Panel):
 
         box = layout.box()
         box.label(text="Generation", icon="MOD_SMOOTH")
-        box.label(text="All faces with SW_WaterRegionID > 0 are processed.")
-        box.label(text="The region boundary is fixed; its interior is reconstructed.")
+        box.label(text="Painted regions define the water footprint.")
+        box.label(text="Surface levels locally without a global sphere projection.")
+        box.label(text="Terrain clearance is bounded; shoreline is rounded locally.")
         box.operator("swwg.generate_surface", text="Generate Water Surface", icon="MOD_BUILD")
         box.operator("swwg.delete_generated", text="Delete Generated Water", icon="TRASH")
 
         note = layout.box()
         note.label(text="Algorithm", icon="INFO")
-        note.label(text="Subdivision + fixed-shoreline harmonic reconstruction")
-        note.label(text="Branched boundaries are pinned, not rejected.")
+        note.label(text="Constrained local water-level relaxation")
+        note.label(text="Offset follows the local terrain normal toward the center.")
+        note.label(text="Maximum clearance limits detachment from terrain.")
+        note.label(text="Shoreline smoothing preserves radial height.")
         note.label(text=f"Report: {REPORT_TEXT_NAME}")
 
 
