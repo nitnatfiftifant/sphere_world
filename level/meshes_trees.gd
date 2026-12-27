@@ -12,7 +12,6 @@ extends Node3D
 ## Mesh.ARRAY_CUSTOM0. Each channel stores one 16-bit word of the 64-tag mask.
 
 const PALETTE_SCENE_PATH := "res://assets/trees/scatter_palette.tscn"
-const TREE_PSX_SHADER := preload("res://assets/shaders/tree_psx.gdshader")
 
 const SCATTER_TAG_COUNT := 64
 const SCATTER_WORD_COUNT := 4
@@ -831,17 +830,6 @@ func _apply_psx_tree_material(mmi: MultiMeshInstance3D, mesh: Mesh) -> void:
 		alpha_scissor = base.alpha_scissor_threshold
 	if albedo_texture == null:
 		return
-
-	var bounds := mesh.get_aabb()
-	var material := ShaderMaterial.new()
-	material.shader = TREE_PSX_SHADER
-	material.set_shader_parameter("albedo_tex", albedo_texture)
-	material.set_shader_parameter("alpha_scissor", alpha_scissor)
-	material.set_shader_parameter("bottom_tint", Vector3(tree_bottom_tint.r, tree_bottom_tint.g, tree_bottom_tint.b))
-	material.set_shader_parameter("top_tint", Vector3(tree_top_tint.r, tree_top_tint.g, tree_top_tint.b))
-	material.set_shader_parameter("gradient_min_y", bounds.position.y)
-	material.set_shader_parameter("gradient_max_y", bounds.position.y + bounds.size.y)
-	mmi.material_override = material
 
 
 func _init_collision_pool() -> void:

@@ -1,10 +1,10 @@
 class_name SurfaceSystem
 extends Node
 
-## Reads the primary global Surface ID from terrain UV2.
-## Surface IDs may be mapped to gameplay categories below. Unmapped IDs retain
-## the previous UV-mask footstep classification as a temporary compatibility path.
-## Water is never inferred from radial distance; water meshes must opt in explicitly.
+## Определяет игровой тип поверхности по глобальному Surface ID.
+## Surface ID отвечает за визуальный материал, а эта таблица отдельно задаёт
+## игровую классификацию: шаги, скорость и частицы.
+## Вода определяется только явно размеченными объектами, не радиусом планеты.
 
 enum SurfaceType {
 	GRASS,
@@ -16,22 +16,17 @@ enum SurfaceType {
 	WOOD,
 }
 
-const SURFACE_TYPE_COUNT := 7
+const SURFACE_TYPE_COUNT: int = 7
+const SURFACE_ID_COUNT: int = 64
 
 @export var planet: Node3D
 @export var terrain_mesh_instance: MeshInstance3D
 @export var terrain_body: StaticBody3D
-## Optional map: array index = Surface ID, value = SurfaceType enum value.
-## Unmapped IDs use the legacy UV masks below until assigned here.
+## Индекс массива = Surface ID, значение = SurfaceType.
+## Незаданные ID явно переходят в STONE, без старых UV-масок.
 @export var surface_type_by_id: PackedInt32Array = PackedInt32Array()
 
-@export var mask_01_tex: Texture2D = preload("res://assets/sphere_terrain/grass_mud_road_mask.png")
-@export var mask_02_tex: Texture2D = preload("res://assets/sphere_terrain/snow_ground_snow_swamp_mask.png")
-
-var _mask_01_img: Image
-var _mask_02_img: Image
 var _face_surface_ids: PackedInt32Array = PackedInt32Array()
-var _face_uvs: PackedVector2Array = PackedVector2Array()
 var _surface_data_ready: bool = false
 var _task_id: int = -1
 
@@ -45,17 +40,15 @@ func _ready() -> void:
 	if terrain_body == null and terrain_mesh_instance != null:
 		terrain_body = terrain_mesh_instance.get_node_or_null("StaticBody3D") as StaticBody3D
 
-	if mask_01_tex != null:
-		_mask_01_img = mask_01_tex.get_image()
-		if _mask_01_img != null and _mask_01_img.is_compressed():
-			_mask_01_img.decompress()
-	if mask_02_tex != null:
-		_mask_02_img = mask_02_tex.get_image()
-		if _mask_02_img != null and _mask_02_img.is_compressed():
-			_mask_02_img.decompress()
+	if surface_type_by_id.is_empty():
+		push_warning("[SurfaceSystem] surface_type_by_id is empty. Terrain footsteps currently use STONE until the Surface ID gameplay map is assigned.")
+	elif surface_type_by_id.size() > SURFACE_ID_COUNT:
+		push_warning("[SurfaceSystem] surface_type_by_id has %d entries; only the first %d Surface IDs are valid." % [surface_type_by_id.size(), SURFACE_ID_COUNT])
 
 	if terrain_mesh_instance != null and terrain_mesh_instance.mesh != null:
 		_task_id = WorkerThreadPool.add_task(_build_face_surface_data_worker.bind(terrain_mesh_instance.mesh))
+	else:
+		push_warning("[SurfaceSystem] Terrain mesh was not found. Terrain surface lookup will use STONE.")
 
 
 func _exit_tree() -> void:
@@ -66,54 +59,59 @@ func _exit_tree() -> void:
 
 func _build_face_surface_data_worker(mesh: Mesh) -> void:
 	var surface_ids := PackedInt32Array()
-	var face_uvs := PackedVector2Array()
 
 	for surface_index in mesh.get_surface_count():
-		var mdt := MeshDataTool.new()
-		if mdt.create_from_surface(mesh, surface_index) != OK:
+		var mesh_data := MeshDataTool.new()
+		if mesh_data.create_from_surface(mesh, surface_index) != OK:
 			continue
-		for face_index in mdt.get_face_count():
-			var v0 := mdt.get_face_vertex(face_index, 0)
-			var v1 := mdt.get_face_vertex(face_index, 1)
-			var v2 := mdt.get_face_vertex(face_index, 2)
 
-			var uv2_a := mdt.get_vertex_uv2(v0)
-			var uv2_b := mdt.get_vertex_uv2(v1)
-			var uv2_c := mdt.get_vertex_uv2(v2)
-			var encoded_id := (uv2_a.x + uv2_b.x + uv2_c.x) / 3.0
-			surface_ids.append(clampi(int(floor(clampf(encoded_id, 0.0, 0.999999) * 64.0)), 0, 63))
+		for face_index in mesh_data.get_face_count():
+			var vertex_a: int = mesh_data.get_face_vertex(face_index, 0)
+			var vertex_b: int = mesh_data.get_face_vertex(face_index, 1)
+			var vertex_c: int = mesh_data.get_face_vertex(face_index, 2)
 
-			var uv_a := mdt.get_vertex_uv(v0)
-			var uv_b := mdt.get_vertex_uv(v1)
-			var uv_c := mdt.get_vertex_uv(v2)
-			face_uvs.append((uv_a + uv_b + uv_c) / 3.0)
+			var uv2_a: Vector2 = mesh_data.get_vertex_uv2(vertex_a)
+			var uv2_b: Vector2 = mesh_data.get_vertex_uv2(vertex_b)
+			var uv2_c: Vector2 = mesh_data.get_vertex_uv2(vertex_c)
+			var encoded_id: float = (uv2_a.x + uv2_b.x + uv2_c.x) / 3.0
+			var surface_id: int = clampi(int(floor(clampf(encoded_id, 0.0, 0.999999) * float(SURFACE_ID_COUNT))), 0, SURFACE_ID_COUNT - 1)
+			surface_ids.append(surface_id)
 
-	call_deferred("_on_surface_data_ready", surface_ids, face_uvs)
+	call_deferred("_on_surface_data_ready", surface_ids)
 
 
-func _on_surface_data_ready(surface_ids: PackedInt32Array, face_uvs: PackedVector2Array) -> void:
+func _on_surface_data_ready(surface_ids: PackedInt32Array) -> void:
 	_face_surface_ids = surface_ids
-	_face_uvs = face_uvs
 	_surface_data_ready = true
+	print("[SurfaceSystem] Loaded Surface IDs for %d terrain faces." % _face_surface_ids.size())
 
 
 func get_surface_id_for_face(face_index: int) -> int:
 	if not _surface_data_ready or face_index < 0 or face_index >= _face_surface_ids.size():
-		return 0
+		return -1
 	return _face_surface_ids[face_index]
 
 
 func get_surface_type_for_id(surface_id: int) -> SurfaceType:
-	if surface_id >= 0 and surface_id < surface_type_by_id.size():
-		return clampi(surface_type_by_id[surface_id], 0, SURFACE_TYPE_COUNT - 1) as SurfaceType
-	return SurfaceType.STONE
+	if surface_id < 0 or surface_id >= SURFACE_ID_COUNT:
+		return SurfaceType.STONE
+	if surface_id >= surface_type_by_id.size():
+		return SurfaceType.STONE
+
+	var mapped_type: int = surface_type_by_id[surface_id]
+	if mapped_type < 0 or mapped_type >= SURFACE_TYPE_COUNT:
+		return SurfaceType.STONE
+	return mapped_type as SurfaceType
 
 
 func detect_surface(_foot_pos: Vector3, collider: Object, face_index: int) -> SurfaceType:
 	if collider is Node:
 		var node := collider as Node
 		if node.has_meta("surface_type"):
-			return clampi(int(node.get_meta("surface_type")), 0, SURFACE_TYPE_COUNT - 1) as SurfaceType
+			var metadata_type: int = int(node.get_meta("surface_type"))
+			if metadata_type >= 0 and metadata_type < SURFACE_TYPE_COUNT:
+				return metadata_type as SurfaceType
+			return SurfaceType.STONE
 		if node.is_in_group("surface_water"):
 			return SurfaceType.WATER
 		if node.is_in_group("surface_wood"):
@@ -124,39 +122,9 @@ func detect_surface(_foot_pos: Vector3, collider: Object, face_index: int) -> Su
 			return get_surface_type_for_id(int(node.get_meta("surface_id")))
 
 	if collider == terrain_body and _surface_data_ready:
-		var surface_id := get_surface_id_for_face(face_index)
-		if surface_id >= 0 and surface_id < surface_type_by_id.size():
-			return get_surface_type_for_id(surface_id)
-		if face_index >= 0 and face_index < _face_uvs.size():
-			return _sample_legacy_surface_at_uv(_face_uvs[face_index])
+		return get_surface_type_for_id(get_surface_id_for_face(face_index))
 
 	return SurfaceType.STONE
-
-
-func _sample_legacy_surface_at_uv(uv: Vector2) -> SurfaceType:
-	var u := fposmod(uv.x, 1.0)
-	var v := fposmod(uv.y, 1.0)
-
-	if _mask_02_img != null:
-		var x2 := clampi(int(u * _mask_02_img.get_width()), 0, _mask_02_img.get_width() - 1)
-		var y2 := clampi(int(v * _mask_02_img.get_height()), 0, _mask_02_img.get_height() - 1)
-		var m2 := _mask_02_img.get_pixel(x2, y2)
-		if m2.a > 0.2:
-			if m2.b > 0.35:
-				return SurfaceType.SWAMP
-			if m2.g > 0.35 or m2.r > 0.35:
-				return SurfaceType.SNOW
-
-	if _mask_01_img != null:
-		var x1 := clampi(int(u * _mask_01_img.get_width()), 0, _mask_01_img.get_width() - 1)
-		var y1 := clampi(int(v * _mask_01_img.get_height()), 0, _mask_01_img.get_height() - 1)
-		var m1 := _mask_01_img.get_pixel(x1, y1)
-		if m1.b > 0.35:
-			return SurfaceType.STONE
-		if m1.g > 0.35 or m1.r > 0.5:
-			return SurfaceType.MUD
-
-	return SurfaceType.GRASS
 
 
 static func get_speed_multiplier(surface: SurfaceType) -> float:
