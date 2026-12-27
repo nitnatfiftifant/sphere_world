@@ -1,0 +1,27 @@
+[gd_resource type="ShaderMaterial" load_steps=2 format=3]
+
+[ext_resource type="Shader" path="res://systems/water/shaders/water_surface.gdshader" id="1_shader"]
+
+[resource]
+resource_name = "SW_Water_Surface_Runtime"
+shader = ExtResource("1_shader")
+shader_parameter/deep_water_color = Color(0.012, 0.095, 0.125, 1)
+shader_parameter/shallow_water_color = Color(0.035, 0.29, 0.31, 1)
+shader_parameter/reflection_tint = Color(0.38, 0.62, 0.66, 1)
+shader_parameter/foam_color = Color(0.78, 0.91, 0.88, 1)
+shader_parameter/water_opacity = 0.84
+shader_parameter/refraction_strength = 0.006
+shader_parameter/refraction_mix = 0.42
+shader_parameter/wave_scale = 0.18
+shader_parameter/wave_speed = 0.22
+shader_parameter/wave_normal_strength = 1.25
+shader_parameter/wave_height = 0.055
+shader_parameter/roughness = 0.075
+shader_parameter/specular_strength = 0.95
+shader_parameter/fresnel_reflection = 0.28
+shader_parameter/shallow_depth = 2.2
+shader_parameter/foam_inner_distance = 0.04
+shader_parameter/foam_outer_distance = 0.72
+shader_parameter/foam_noise_scale = 0.65
+shader_parameter/foam_breakup = 0.62
+shader_parameter/foam_strength = 0.9

@@ -2,25 +2,26 @@ class_name SWWaterBodyRuntime
 extends Node3D
 
 ## Runtime wrapper for a single-mesh SphereWorld WaterBody GLB.
-## The source mesh uses two material slots:
-## - SW_Water_Surface: rendered.
-## - SW_Water_Volume: hidden, but used to build the filled Area3D volume.
+## SW_Water_Surface faces are rendered with the shared runtime water shader.
+## The full closed source mesh is used for the Area3D volume decomposition.
 
 signal body_entered_water(body: Node3D)
 signal body_exited_water(body: Node3D)
+
+const DEFAULT_SURFACE_MATERIAL: ShaderMaterial = preload("res://systems/water/materials/water_surface_material.tres")
+const SURFACE_MATERIAL_NAME := "sw_water_surface"
+const WATER_AREA_COLLISION_LAYER: int = 1 << 19
 
 @export var collision_mask: int = 1
 @export_range(4, 128, 1) var max_convex_hulls: int = 32
 @export_range(0.0, 1.0, 0.01) var max_concavity: float = 0.05
 @export_range(10000, 500000, 1000) var decomposition_resolution: int = 50000
 @export var visible_surface_material: Material
+@export var smooth_surface_normals: bool = true
 
 var water_area: Area3D
 var _inside_bodies: Dictionary = {}
 var _initialized: bool = false
-
-const SURFACE_MATERIAL_NAME := "sw_water_surface"
-const WATER_AREA_COLLISION_LAYER: int = 1 << 19
 
 
 func _ready() -> void:
@@ -58,7 +59,7 @@ func _initialize_water_body() -> void:
 	water_mesh_instance.mesh = render_mesh
 	water_mesh_instance.add_to_group("surface_water")
 	_initialized = true
-	print("[SWWaterBody] Initialized '%s' with %d convex water-volume hull(s)." % [name, _get_collision_shape_count()])
+	print("[SWWaterBody] Initialized '%s' with %d convex water-volume hull(s); runtime surface material assigned." % [name, _get_collision_shape_count()])
 
 
 func _find_water_mesh_instance() -> MeshInstance3D:
@@ -77,23 +78,43 @@ func _build_visible_surface_mesh(
 	var visible_mesh := ArrayMesh.new()
 	visible_mesh.resource_name = "%s_VisibleSurface" % source_mesh.resource_name
 
+	var selected_material: Material = visible_surface_material
+	if selected_material == null:
+		selected_material = DEFAULT_SURFACE_MATERIAL
+	# Each water body gets an independent ShaderMaterial instance for future per-body settings.
+	selected_material = selected_material.duplicate(true) as Material
+
 	for source_surface_index in source_mesh.get_surface_count():
-		var material := mesh_instance.get_active_material(source_surface_index)
-		if not _is_surface_material(material):
+		var source_material := mesh_instance.get_active_material(source_surface_index)
+		if not _is_surface_material(source_material):
 			continue
+
+		var arrays := source_mesh.surface_get_arrays(source_surface_index)
+		var format := source_mesh.surface_get_format(source_surface_index)
+		if smooth_surface_normals and source_mesh.surface_get_primitive_type(source_surface_index) == Mesh.PRIMITIVE_TRIANGLES:
+			var smooth_mesh := _build_smoothed_surface(source_mesh, source_surface_index)
+			if smooth_mesh != null and smooth_mesh.get_surface_count() > 0:
+				arrays = smooth_mesh.surface_get_arrays(0)
+				format = smooth_mesh.surface_get_format(0)
 
 		var new_surface_index := visible_mesh.get_surface_count()
 		visible_mesh.add_surface_from_arrays(
 			source_mesh.surface_get_primitive_type(source_surface_index),
-			source_mesh.surface_get_arrays(source_surface_index),
+			arrays,
 			[],
 			{},
-			source_mesh.surface_get_format(source_surface_index)
+			format
 		)
-		var selected_material: Material = visible_surface_material if visible_surface_material != null else material
 		visible_mesh.surface_set_material(new_surface_index, selected_material)
 
 	return visible_mesh
+
+
+func _build_smoothed_surface(source_mesh: ArrayMesh, surface_index: int) -> ArrayMesh:
+	var surface_tool := SurfaceTool.new()
+	surface_tool.create_from(source_mesh, surface_index)
+	surface_tool.generate_normals()
+	return surface_tool.commit()
 
 
 func _is_surface_material(material: Material) -> bool:

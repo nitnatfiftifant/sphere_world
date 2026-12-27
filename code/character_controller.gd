@@ -3,7 +3,6 @@ class_name CharacterController
 
 const SurfaceSys := preload("res://systems/surface_system.gd")
 const FootstepsCtrl := preload("res://player/footsteps_controller.gd")
-const WATER_AREA_COLLISION_LAYER: int = 1 << 19
 
 @export var walk_speed: float = 5.0
 @export var sprint_speed: float = 8.0
@@ -22,13 +21,10 @@ const WATER_AREA_COLLISION_LAYER: int = 1 << 19
 @export var footsteps: Node3D
 
 var current_surface: int = SurfaceSys.SurfaceType.GRASS
-# True while this CharacterBody3D overlaps at least one registered WaterBody.
-# Water movement effects remain disabled; this is detection state only.
+# The body is inside a WaterBody volume. Movement effects are owned by SWWaterController.
 var is_in_water: bool = false
-# True only when the camera point is inside a registered WaterArea.
+# Set by the child SWWaterController when the Camera3D probe enters/exits WaterArea.
 var is_camera_underwater: bool = false
-
-var _camera_water_query: PhysicsPointQueryParameters3D
 
 var _pitch_deg: float = 0.0
 var _has_focus: bool = true
@@ -52,11 +48,6 @@ func _ready() -> void:
 		surface_system = get_tree().current_scene.get_node_or_null("SurfaceSystem")
 	if footsteps == null:
 		footsteps = get_node_or_null("FootstepsController")
-
-	_camera_water_query = PhysicsPointQueryParameters3D.new()
-	_camera_water_query.collision_mask = WATER_AREA_COLLISION_LAYER
-	_camera_water_query.collide_with_areas = true
-	_camera_water_query.collide_with_bodies = false
 
 	_align_to_up(_get_up(), 1.0)
 	_prev_pos = global_position
@@ -156,8 +147,8 @@ func _physics_process(delta: float) -> void:
 	_update_surface_state(foot_pos, up)
 	_update_water_state()
 
-	# Water buoyancy, drag, swimming and radial submersion are intentionally
-	# disabled. The player always uses normal planetary gravity and jumping.
+	# Buoyancy, drag, swimming and radial submersion are intentionally disabled here.
+	# These will be implemented in the separate WaterController stage.
 	var vert_speed := up.dot(velocity)
 	vert_speed += -_get_gravity() * delta
 	if _jump_held and is_on_floor():
@@ -173,7 +164,7 @@ func _physics_process(delta: float) -> void:
 		var tangent_dir := (local_dir - up * local_dir.dot(up)).normalized()
 		var base_speed := sprint_speed if is_sprinting else walk_speed
 
-		# Water is currently a neutral surface for movement speed.
+		# Water currently remains a neutral surface for movement speed.
 		var surf_mult := 1.0
 		if current_surface != SurfaceSys.SurfaceType.WATER:
 			surf_mult = SurfaceSys.get_speed_multiplier(current_surface)
@@ -204,17 +195,11 @@ func _physics_process(delta: float) -> void:
 	_prev_quat = _curr_quat
 	_curr_quat = global_transform.basis.get_rotation_quaternion()
 
-	# Query after movement and after refreshing the interpolation endpoints.
-	# This uses the same interpolated camera-pivot position as _update_camera_visual().
-	_update_camera_water_state()
-
 
 func _update_water_state() -> void:
 	var was_in_water := is_in_water
 	var detected_in_water := false
 
-	# A player can overlap more than one body at once, so water state remains
-	# active until it has exited every registered WaterBody.
 	for water_body in get_tree().get_nodes_in_group("water_bodies"):
 		if not water_body.has_method("is_body_inside_water"):
 			continue
@@ -247,44 +232,8 @@ func _update_surface_state(foot_pos: Vector3, up: Vector3) -> void:
 			hit.collider,
 			int(hit.get("face_index", -1))
 		)
-		# Keep water out of terrain surface classification. The WaterBody volume
-		# is the only source of the player's in-water state.
 		current_surface = (
 			SurfaceSys.SurfaceType.GRASS
 			if detected_surface == SurfaceSys.SurfaceType.WATER
 			else detected_surface
 		)
-
-func _update_camera_water_state() -> void:
-	if _camera_water_query == null:
-		return
-
-	# Query at the exact interpolated Head position used by _update_camera_visual().
-	# In player.tscn, Camera3D is located at the Head origin, so this is the
-	# actual view-camera position rather than the CharacterBody's raw physics pose.
-	_camera_water_query.position = _get_interpolated_camera_position()
-	var hits := get_world_3d().direct_space_state.intersect_point(_camera_water_query, 32)
-	var detected_underwater := false
-
-	for hit in hits:
-		var collider := hit.get("collider") as Area3D
-		if collider != null and collider.is_in_group("water_areas"):
-			detected_underwater = true
-			break
-
-	if detected_underwater == is_camera_underwater:
-		return
-
-	is_camera_underwater = detected_underwater
-	if is_camera_underwater:
-		print("[Player] Camera entered water.")
-	else:
-		print("[Player] Camera exited water.")
-
-func _get_interpolated_camera_position() -> Vector3:
-	var interpolation_fraction := Engine.get_physics_interpolation_fraction()
-	var interpolated_position := _prev_pos.lerp(_curr_pos, interpolation_fraction)
-	var interpolated_basis := Basis(
-		_prev_quat.slerp(_curr_quat, interpolation_fraction)
-	).orthonormalized()
-	return interpolated_position + interpolated_basis * camera_offset

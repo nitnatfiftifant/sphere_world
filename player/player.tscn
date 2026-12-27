@@ -6,6 +6,7 @@
 [ext_resource type="AudioStream" uid="uid://brhvo6vx0sslf" path="res://assets/audio/footsteps/step1.wav" id="4_yw30f"]
 [ext_resource type="Script" uid="uid://8veghy3kuia8" path="res://player/character_sheet.gd" id="5_g6k8r"]
 [ext_resource type="Script" uid="uid://bojm62kct0c1j" path="res://resources/character/race_data.gd" id="6_g6k8r"]
+[ext_resource type="PackedScene" path="res://systems/water/water_controller.tscn" id="7_water_controller"]
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_oul6g"]
 radius = 0.15
@@ -51,3 +52,5 @@ fallback_step_sound = SubResource("AudioStreamRandomizer_yhpql")
 [node name="CharacterSheet" type="Node" parent="." unique_id=1632892498]
 script = ExtResource("5_g6k8r")
 race = SubResource("Resource_qjkh3")
+
+[node name="WaterController" parent="." instance=ExtResource("7_water_controller")]
