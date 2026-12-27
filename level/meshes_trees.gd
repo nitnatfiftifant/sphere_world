@@ -3,23 +3,25 @@ extends Node3D
 
 @export_category("Источники")
 @export var palette_node: Node3D
-@export var target_mesh: MeshInstance3D
+@export var target_mesh: MeshInstance3D ## Необязательный явный источник; если пусто, меши ищутся автоматически.
+@export var target_mesh_root: Node3D ## Необязательный корень импортированной геометрии мира.
 @export var mask_texture: Texture2D
 @export var masks_01_texture: Texture2D = preload("res://assets/sphere_terrain/grass_mud_road_mask.png")
 @export var masks_02_texture: Texture2D = preload("res://assets/sphere_terrain/snow_ground_snow_swamp_mask.png")
 
 @export_category("Фильтры Scatter")
 @export var allowed_scatter_tags: PackedInt32Array = PackedInt32Array() ## Пустой список = разрешены все поверхности.
-@export var scatter_tags_by_mesh: Dictionary = {} ## Имя дочернего MeshInstance3D -> PackedInt32Array разрешённых тегов.
+@export var scatter_tags_by_mesh: Dictionary = {} ## Имя дочернего MeshInstance3D -> PackedInt32Array или Array[int] разрешённых тегов.
 
 @export_category("Устаревшие фильтры Surface ID")
 @export var allowed_surface_ids: PackedInt32Array = PackedInt32Array() ## Оставлено для совместимости со старой сценой; больше не используется.
 @export var surface_ids_by_mesh: Dictionary = {} ## Оставлено для совместимости со старой сценой; больше не используется.
 
-@export_category("Legacy UV Mask Filters")
-@export var exclude_roads: bool = false ## Optional legacy UV-mask filter.
+@export_category("Устаревшие UV-фильтры")
+@export var use_legacy_uv_filters: bool = false ## Включает старые UV-маски дополнительно к Scatter-тегам. По умолчанию выключено.
+@export var exclude_roads: bool = false ## Устаревший фильтр, работает только при use_legacy_uv_filters.
 @export var road_threshold: float = 0.25
-@export var exclude_deep_snow: bool = false ## Optional legacy UV-mask filter.
+@export var exclude_deep_snow: bool = false ## Устаревший фильтр, работает только при use_legacy_uv_filters.
 
 @export_category("Параметры")
 @export_range(0.0001, 0.01, 0.0001) var density: float = 0.001
@@ -60,6 +62,7 @@ const SCATTER_FLOAT_SCALE := 65535.0
 @export_category("Действия")
 @export var _generate: bool = false : set = _on_generate
 @export var _clear: bool = false : set = _on_clear
+@export var _validate_scatter: bool = false : set = _on_validate_scatter
 
 const CELL_SIZE: float = 25.0
 const UPDATE_THRESHOLD_SQ: float = 4.0
@@ -273,110 +276,418 @@ func _on_clear(_v: bool) -> void:
 		for c in get_children():
 			if c is MultiMeshInstance3D:
 				c.queue_free()
-		print("🗑️ Очищено.")
+		print("[Scatter] Generated instances cleared.")
 		call_deferred("set", "_clear", false)
 
 
-func _generate_standard() -> void:
-	if not palette_node or not target_mesh or not target_mesh.mesh:
-		push_error("❌ Не назначены источники!")
+func _on_validate_scatter(_v: bool) -> void:
+	if _v and Engine.is_editor_hint():
+		_validate_scatter_data()
+		call_deferred("set", "_validate_scatter", false)
+
+
+func _get_scene_root_for_scatter() -> Node:
+	var scene_tree := get_tree()
+	if scene_tree == null:
+		return null
+	if Engine.is_editor_hint() and scene_tree.edited_scene_root != null:
+		return scene_tree.edited_scene_root
+	return scene_tree.current_scene
+
+
+func _is_collision_mesh_instance(mesh_instance: MeshInstance3D, stop_at: Node = null) -> bool:
+	var current: Node = mesh_instance
+	while current != null and current != stop_at:
+		if String(current.name).to_lower().ends_with("-col"):
+			return true
+		current = current.get_parent()
+	return false
+
+
+func _mesh_has_scatter_payload(mesh: Mesh) -> bool:
+	if mesh == null:
+		return false
+	for surface_index in range(mesh.get_surface_count()):
+		if mesh.surface_get_primitive_type(surface_index) != Mesh.PRIMITIVE_TRIANGLES:
+			continue
+		var arrays: Array = mesh.surface_get_arrays(surface_index)
+		if arrays.is_empty() or arrays.size() <= Mesh.ARRAY_CUSTOM0:
+			continue
+		var vertex_value: Variant = arrays[Mesh.ARRAY_VERTEX]
+		var custom_value: Variant = arrays[Mesh.ARRAY_CUSTOM0]
+		if not (vertex_value is PackedVector3Array) or not (custom_value is PackedFloat32Array):
+			continue
+		var vertices: PackedVector3Array = vertex_value
+		var custom0: PackedFloat32Array = custom_value
+		if vertices.size() > 0 and custom0.size() == vertices.size() * SCATTER_WORD_COUNT:
+			return true
+	return false
+
+
+func _collect_mesh_instances(root_node: Node, out_meshes: Array[MeshInstance3D], stop_at: Node = null) -> void:
+	if root_node == null:
+		return
+	if root_node is MeshInstance3D:
+		var root_mesh := root_node as MeshInstance3D
+		if root_mesh.mesh != null and not _is_collision_mesh_instance(root_mesh, stop_at):
+			out_meshes.append(root_mesh)
+	for node in root_node.find_children("*", "MeshInstance3D", true, false):
+		var mesh_instance := node as MeshInstance3D
+		if mesh_instance == null or mesh_instance.mesh == null:
+			continue
+		if _is_collision_mesh_instance(mesh_instance, stop_at):
+			continue
+		if not out_meshes.has(mesh_instance):
+			out_meshes.append(mesh_instance)
+
+
+func _resolve_target_meshes() -> Array[MeshInstance3D]:
+	var candidates: Array[MeshInstance3D] = []
+	if target_mesh != null:
+		if target_mesh.mesh != null and not _is_collision_mesh_instance(target_mesh):
+			candidates.append(target_mesh)
+		else:
+			push_warning("[Scatter] target_mesh is assigned but has no usable mesh.")
+		return candidates
+
+	var scene_root := _get_scene_root_for_scatter()
+	var search_root: Node = target_mesh_root
+	if search_root == null:
+		# Stable path in the current level.tscn: Level/Untitled is the imported
+		# planet GLB. MeshesTrees lives at Level/Bioms/MeshesTrees.
+		var direct_world_root := get_node_or_null("../../Untitled")
+		if direct_world_root != null:
+			search_root = direct_world_root
+	if search_root == null and scene_root != null:
+		# Fallback for renamed/restructured level scenes.
+		for known_name in ["Untitled", "SphereWorld", "sphere_world"]:
+			var known_root := scene_root.find_child(known_name, true, false)
+			if known_root != null:
+				search_root = known_root
+				break
+
+	if search_root == null and scene_root != null:
+		# Older scenes may expose the terrain mesh through SurfaceSystem.
+		var surface_system := scene_root.find_child("SurfaceSystem", true, false)
+		if surface_system != null:
+			var surface_mesh: Variant = surface_system.get("terrain_mesh_instance")
+			if surface_mesh is MeshInstance3D:
+				candidates.append(surface_mesh)
+			elif surface_mesh is Node:
+				search_root = surface_mesh
+
+	if search_root == null:
+		search_root = scene_root
+	_collect_mesh_instances(search_root, candidates, search_root)
+
+	var tagged_meshes: Array[MeshInstance3D] = []
+	for mesh_instance in candidates:
+		if _mesh_has_scatter_payload(mesh_instance.mesh):
+			tagged_meshes.append(mesh_instance)
+
+	# If the named GLB root has no Scatter payload, try a scene-wide search. This
+	# handles renamed/reparented imported GLBs without including untagged props.
+	if tagged_meshes.is_empty() and scene_root != null and search_root != scene_root:
+		var scene_candidates: Array[MeshInstance3D] = []
+		_collect_mesh_instances(scene_root, scene_candidates, scene_root)
+		for mesh_instance in scene_candidates:
+			if _mesh_has_scatter_payload(mesh_instance.mesh):
+				tagged_meshes.append(mesh_instance)
+
+	if not tagged_meshes.is_empty():
+		return tagged_meshes
+	return candidates
+
+
+func _get_mesh_area_in_scatter_space(mesh: Mesh, mesh_to_scatter: Transform3D) -> float:
+	if mesh == null:
+		return 0.0
+	var total_area := 0.0
+	for surface_index in range(mesh.get_surface_count()):
+		if mesh.surface_get_primitive_type(surface_index) != Mesh.PRIMITIVE_TRIANGLES:
+			continue
+		var arrays: Array = mesh.surface_get_arrays(surface_index)
+		if arrays.is_empty():
+			continue
+		var vertex_value: Variant = arrays[Mesh.ARRAY_VERTEX]
+		if not (vertex_value is PackedVector3Array):
+			continue
+		var vertices: PackedVector3Array = vertex_value
+		var indices := PackedInt32Array()
+		var index_value: Variant = arrays[Mesh.ARRAY_INDEX]
+		if index_value is PackedInt32Array and not (index_value as PackedInt32Array).is_empty():
+			indices = index_value
+		else:
+			indices.resize(vertices.size())
+			for vertex_index in vertices.size():
+				indices[vertex_index] = vertex_index
+		for triangle_index in range(int(indices.size() / 3)):
+			var base := triangle_index * 3
+			var i0 := indices[base]
+			var i1 := indices[base + 1]
+			var i2 := indices[base + 2]
+			if i0 < 0 or i1 < 0 or i2 < 0 or i0 >= vertices.size() or i1 >= vertices.size() or i2 >= vertices.size():
+				continue
+			var v0 := mesh_to_scatter * vertices[i0]
+			var v1 := mesh_to_scatter * vertices[i1]
+			var v2 := mesh_to_scatter * vertices[i2]
+			var area := 0.5 * (v1 - v0).cross(v2 - v0).length()
+			if area >= 0.01:
+				total_area += area
+	return total_area
+
+
+func _validate_scatter_data() -> void:
+	var mesh_instances := _resolve_target_meshes()
+	if mesh_instances.is_empty():
+		push_error("[Scatter] No target mesh found. Expected the imported world GLB under `Untitled`, or assign target_mesh / target_mesh_root.")
 		return
 
-	for c in get_children():
-		if c is MultiMeshInstance3D:
-			remove_child(c)
-			c.queue_free()
+	var total_valid_surfaces := 0
+	var total_surfaces := 0
+	for mesh_instance in mesh_instances:
+		var mesh := mesh_instance.mesh
+		var valid_surfaces := 0
+		var mesh_surface_count := mesh.get_surface_count()
+		var tag_face_counts := PackedInt32Array()
+		tag_face_counts.resize(SCATTER_TAG_COUNT)
+		var tagged_face_count := 0
+		var triangle_count := 0
+		for surface_index in range(mesh_surface_count):
+			if mesh.surface_get_primitive_type(surface_index) != Mesh.PRIMITIVE_TRIANGLES:
+				continue
+			var arrays: Array = mesh.surface_get_arrays(surface_index)
+			if arrays.is_empty() or arrays.size() <= Mesh.ARRAY_CUSTOM0:
+				continue
+			var vertex_value: Variant = arrays[Mesh.ARRAY_VERTEX]
+			var custom_value: Variant = arrays[Mesh.ARRAY_CUSTOM0]
+			if not (vertex_value is PackedVector3Array) or not (custom_value is PackedFloat32Array):
+				continue
+			var vertices: PackedVector3Array = vertex_value
+			var custom0: PackedFloat32Array = custom_value
+			if custom0.size() != vertices.size() * SCATTER_WORD_COUNT:
+				continue
+			valid_surfaces += 1
+			var index_value: Variant = arrays[Mesh.ARRAY_INDEX]
+			var indices := PackedInt32Array()
+			if index_value is PackedInt32Array and not (index_value as PackedInt32Array).is_empty():
+				indices = index_value
+			else:
+				indices.resize(vertices.size())
+				for vertex_index in vertices.size():
+					indices[vertex_index] = vertex_index
+			for triangle_index in range(int(indices.size() / 3)):
+				var base := triangle_index * 3
+				var i0 := indices[base]
+				var i1 := indices[base + 1]
+				var i2 := indices[base + 2]
+				if i0 < 0 or i1 < 0 or i2 < 0 or i0 >= vertices.size() or i1 >= vertices.size() or i2 >= vertices.size():
+					continue
+				triangle_count += 1
+				var has_any_tag := false
+				for word_index in SCATTER_WORD_COUNT:
+					var averaged := (custom0[i0 * SCATTER_WORD_COUNT + word_index]
+						+ custom0[i1 * SCATTER_WORD_COUNT + word_index]
+						+ custom0[i2 * SCATTER_WORD_COUNT + word_index]) / 3.0
+					var word := clampi(roundi(averaged * SCATTER_FLOAT_SCALE), 0, 65535)
+					for bit_index in SCATTER_BITS_PER_WORD:
+						if (word & (1 << bit_index)) != 0:
+							tag_face_counts[word_index * SCATTER_BITS_PER_WORD + bit_index] += 1
+							has_any_tag = true
+				if has_any_tag:
+					tagged_face_count += 1
+		total_valid_surfaces += valid_surfaces
+		total_surfaces += mesh_surface_count
+		var tags_found := PackedStringArray()
+		for tag_index in SCATTER_TAG_COUNT:
+			if tag_face_counts[tag_index] > 0:
+				tags_found.append("%02d:%d" % [tag_index, tag_face_counts[tag_index]])
+		print("[Scatter] %s | surfaces with RGBA_FLOAT payload: %d/%d | triangles: %d | tagged triangles: %d | tags: %s" % [mesh_instance.get_path(), valid_surfaces, mesh_surface_count, triangle_count, tagged_face_count, ", ".join(tags_found)])
+
+	if total_valid_surfaces == 0:
+		push_error("[Scatter] No RGBA_FLOAT payload found in ARRAY_CUSTOM0. Re-export the world GLB using the unified Blender export preparation (UV2 + UV3 as TEXCOORD_2/3).")
+	else:
+		print("[Scatter] Validation complete: %d/%d surfaces contain Scatter data." % [total_valid_surfaces, total_surfaces])
+
+
+func _generate_standard() -> void:
+	if palette_node == null:
+		push_error("[Scatter] Palette node is not assigned.")
+		return
+
+	var target_meshes := _resolve_target_meshes()
+	if target_meshes.is_empty():
+		push_error("[Scatter] No target mesh with Scatter data found. Assign target_mesh / target_mesh_root or check the imported GLB.")
+		return
+	var valid_target_meshes: Array[MeshInstance3D] = []
+	for mesh_instance in target_meshes:
+		if _mesh_has_scatter_payload(mesh_instance.mesh):
+			valid_target_meshes.append(mesh_instance)
+		else:
+			push_warning("[Scatter] Skipping %s: ARRAY_CUSTOM0 does not contain four Scatter float channels. Re-export this mesh from Blender." % mesh_instance.get_path())
+	target_meshes = valid_target_meshes
+	if target_meshes.is_empty():
+		push_error("[Scatter] The imported world mesh has no Scatter payload. Re-export from Blender with the unified Prepare for Godot Export button.")
+		return
 
 	var meshes: Array[Mesh] = []
 	var mesh_names := PackedStringArray()
-	for c in palette_node.get_children():
-		if c is MeshInstance3D and c.mesh and not meshes.has(c.mesh):
-			meshes.append(c.mesh)
-			mesh_names.append(c.name)
+	for child in palette_node.get_children():
+		if child is MeshInstance3D and (child as MeshInstance3D).mesh != null and not meshes.has((child as MeshInstance3D).mesh):
+			meshes.append((child as MeshInstance3D).mesh)
+			mesh_names.append(child.name)
 	if meshes.is_empty():
-		push_error("❌ Палитра пуста!")
+		push_error("[Scatter] Palette is empty. Add MeshInstance3D children to palette_node.")
+		return
+
+	var sources: Array[Dictionary] = []
+	var total_area := 0.0
+	var scatter_inverse := global_transform.affine_inverse()
+	for mesh_instance in target_meshes:
+		var mesh_to_scatter := scatter_inverse * mesh_instance.global_transform
+		var area := _get_mesh_area_in_scatter_space(mesh_instance.mesh, mesh_to_scatter)
+		if area <= 0.01:
+			continue
+		sources.append({
+			"mesh_instance": mesh_instance,
+			"mesh_to_scatter": mesh_to_scatter,
+			"area": area,
+		})
+		total_area += area
+
+	if sources.is_empty() or total_area <= 0.01:
+		push_error("[Scatter] Target meshes contain no usable triangle geometry.")
+		return
+
+	var total_target_count := mini(max_instances, int(total_area * density * 1000.0))
+	if total_target_count <= 0:
+		push_warning("[Scatter] Target count is zero. Increase density or check mesh area.")
 		return
 
 	var positions := PackedVector3Array()
 	var normals := PackedVector3Array()
 	var sampled_scatter_masks := PackedInt32Array()
-	_sample_local(target_mesh.mesh, max_instances, positions, normals, sampled_scatter_masks)
+	var remaining_count := total_target_count
+	for source_index in sources.size():
+		var source: Dictionary = sources[source_index]
+		var allocated_count := remaining_count
+		if source_index < sources.size() - 1:
+			allocated_count = mini(remaining_count, maxi(0, roundi(float(total_target_count) * float(source["area"]) / total_area)))
+		remaining_count -= allocated_count
+		if allocated_count <= 0:
+			continue
+		var source_positions := PackedVector3Array()
+		var source_normals := PackedVector3Array()
+		var source_masks := PackedInt32Array()
+		var mesh_instance := source["mesh_instance"] as MeshInstance3D
+		_sample_local(mesh_instance.mesh, allocated_count, source_positions, source_normals, source_masks, source["mesh_to_scatter"])
+		positions.append_array(source_positions)
+		normals.append_array(source_normals)
+		sampled_scatter_masks.append_array(source_masks)
 
 	if positions.is_empty():
-		push_error("❌ Не сгенерировано точек!")
+		push_error("[Scatter] No points were sampled. Check triangle data, density, and min_spacing.")
 		return
-	print("✅ Точек: %d" % positions.size())
+	print("[Scatter] Sampled %d points from %d world mesh(es), surface area %.1f." % [positions.size(), sources.size(), total_area])
 
 	var assignments: Array = []
 	for i in meshes.size():
 		assignments.append(PackedInt32Array())
 
-	for j in positions.size():
+	for sample_index in positions.size():
 		var eligible: Array[int] = []
 		for mesh_index in meshes.size():
 			var mesh_name := mesh_names[mesh_index]
-			var rule: Variant = scatter_tags_by_mesh.get(mesh_name, allowed_scatter_tags)
-			var permitted: PackedInt32Array = allowed_scatter_tags
-			if rule is PackedInt32Array and not (rule as PackedInt32Array).is_empty():
-				permitted = rule as PackedInt32Array
-			if permitted.is_empty() or _scatter_mask_matches(sampled_scatter_masks, j, permitted):
+			var permitted := _get_allowed_tags_for_mesh(mesh_name)
+			if permitted.is_empty() or _scatter_mask_matches(sampled_scatter_masks, sample_index, permitted):
 				eligible.append(mesh_index)
 		if not eligible.is_empty():
-			assignments[eligible[randi() % eligible.size()]].append(j)
+			assignments[eligible[randi() % eligible.size()]].append(sample_index)
 
-	for i in range(meshes.size()):
-		var indices: PackedInt32Array = assignments[i]
+	var assigned_sample_count := 0
+	for mesh_index in range(meshes.size()):
+		var assigned_indices: PackedInt32Array = assignments[mesh_index]
+		assigned_sample_count += assigned_indices.size()
+	if assigned_sample_count == 0:
+		push_warning("[Scatter] No samples match the configured Scatter tags. Previous generated instances were kept.")
+		return
+
+	# Replace the previous generated result only after the new rules produced
+	# at least one valid assignment. This avoids deleting the last good result
+	# when the user enters an incorrect tag ID.
+	for child in get_children():
+		if child is MultiMeshInstance3D:
+			remove_child(child)
+			child.queue_free()
+
+	var created_multimesh_count := 0
+	for mesh_index in range(meshes.size()):
+		var indices: PackedInt32Array = assignments[mesh_index]
 		if indices.is_empty():
 			continue
 
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.instance_count = indices.size()
-		mm.mesh = meshes[i]
+		mm.mesh = meshes[mesh_index]
 
-		var buf := PackedFloat32Array()
-		buf.resize(indices.size() * 12)
-
-		for k in indices.size():
-			var j := indices[k]
-			var up := (-positions[j]).normalized() if align_to_center else normals[j]
+		var buffer := PackedFloat32Array()
+		buffer.resize(indices.size() * 12)
+		for instance_index in indices.size():
+			var sample_index := indices[instance_index]
+			var up := (-positions[sample_index]).normalized() if align_to_center else normals[sample_index]
 			if not align_to_center and invert_normal_for_hollow:
 				up = -up
 			up = up.normalized()
 
-			var fwd := Vector3.FORWARD
-			if abs(up.dot(fwd)) > 0.99:
-				fwd = Vector3.RIGHT
+			var forward := Vector3.FORWARD
+			if absf(up.dot(forward)) > 0.99:
+				forward = Vector3.RIGHT
 			var basis := Basis()
 			basis.y = up
-			basis.x = fwd.cross(up).normalized()
+			basis.x = forward.cross(up).normalized()
 			basis.z = up.cross(basis.x).normalized()
 			basis = basis.orthonormalized()
-
 			if random_rotation_y:
 				basis = basis.rotated(up, randf_range(0.0, TAU))
+			var scale_value := randf_range(scale_min, scale_max)
+			basis = basis.scaled(Vector3.ONE * scale_value)
 
-			var s := randf_range(scale_min, scale_max)
-			basis = basis.scaled(Vector3.ONE * s)
+			var position := positions[sample_index]
+			var buffer_index := instance_index * 12
+			buffer[buffer_index + 0] = basis.x.x; buffer[buffer_index + 1] = basis.y.x; buffer[buffer_index + 2] = basis.z.x; buffer[buffer_index + 3] = position.x
+			buffer[buffer_index + 4] = basis.x.y; buffer[buffer_index + 5] = basis.y.y; buffer[buffer_index + 6] = basis.z.y; buffer[buffer_index + 7] = position.y
+			buffer[buffer_index + 8] = basis.x.z; buffer[buffer_index + 9] = basis.y.z; buffer[buffer_index + 10] = basis.z.z; buffer[buffer_index + 11] = position.z
 
-			var p := positions[j]
-			var idx := k * 12
-			buf[idx + 0] = basis.x.x; buf[idx + 1] = basis.y.x; buf[idx + 2] = basis.z.x; buf[idx + 3] = p.x
-			buf[idx + 4] = basis.x.y; buf[idx + 5] = basis.y.y; buf[idx + 6] = basis.z.y; buf[idx + 7] = p.y
-			buf[idx + 8] = basis.x.z; buf[idx + 9] = basis.y.z; buf[idx + 10] = basis.z.z; buf[idx + 11] = p.z
-
-		mm.buffer = buf
-
-		var mmi := MultiMeshInstance3D.new()
-		mmi.name = "MMI_%d" % i
-		mmi.multimesh = mm
-		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mmi.transform = target_mesh.transform
-		add_child(mmi)
+		mm.buffer = buffer
+		var multimesh_instance := MultiMeshInstance3D.new()
+		multimesh_instance.name = "MMI_%d" % mesh_index
+		multimesh_instance.multimesh = mm
+		multimesh_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		multimesh_instance.transform = Transform3D.IDENTITY
+		add_child(multimesh_instance)
 		if Engine.is_editor_hint() and get_tree().edited_scene_root:
-			mmi.owner = get_tree().edited_scene_root
+			multimesh_instance.owner = get_tree().edited_scene_root
+		created_multimesh_count += 1
 
-	print("🎉 Готово: %d MMI создано." % meshes.size())
+	# The scene kept this node hidden to suppress old generated instances. New
+	# MultiMeshes should become visible after a successful generation.
+	visible = true
+	print("[Scatter] Done: %d MultiMesh node(s) created, %d/%d samples assigned." % [created_multimesh_count, assigned_sample_count, positions.size()])
+
+func _get_allowed_tags_for_mesh(mesh_name: String) -> PackedInt32Array:
+	var rule: Variant = scatter_tags_by_mesh.get(mesh_name, null)
+	if rule is PackedInt32Array:
+		var packed_rule: PackedInt32Array = rule
+		if not packed_rule.is_empty():
+			return packed_rule
+	if rule is Array and not rule.is_empty():
+		var converted := PackedInt32Array()
+		for value in rule:
+			converted.append(int(value))
+		if not converted.is_empty():
+			return converted
+	return allowed_scatter_tags
 
 
 func _scatter_mask_matches(masks: PackedInt32Array, sample_index: int, allowed_tags: PackedInt32Array) -> bool:
@@ -396,7 +707,8 @@ func _scatter_mask_matches(masks: PackedInt32Array, sample_index: int, allowed_t
 
 func _sample_local(mesh: Mesh, limit: int,
 		out_pos: PackedVector3Array, out_norm: PackedVector3Array,
-		out_scatter_masks: PackedInt32Array) -> void:
+		out_scatter_masks: PackedInt32Array,
+		mesh_to_scatter: Transform3D = Transform3D.IDENTITY) -> void:
 	if density <= 0.0 or limit <= 0:
 		return
 
@@ -407,7 +719,7 @@ func _sample_local(mesh: Mesh, limit: int,
 	var mask_img: Image = null
 	var img_w := 1
 	var img_h := 1
-	if mask_texture:
+	if use_legacy_uv_filters and mask_texture:
 		mask_img = mask_texture.get_image()
 		if mask_img:
 			if mask_img.is_compressed():
@@ -418,13 +730,13 @@ func _sample_local(mesh: Mesh, limit: int,
 			push_warning("⚠️ Не удалось получить Image — отключи Compress → Disabled")
 
 	var m1_img: Image = null
-	if exclude_roads and masks_01_texture:
+	if use_legacy_uv_filters and exclude_roads and masks_01_texture:
 		m1_img = masks_01_texture.get_image()
 		if m1_img and m1_img.is_compressed():
 			m1_img.decompress()
 
 	var m2_img: Image = null
-	if exclude_deep_snow and masks_02_texture:
+	if use_legacy_uv_filters and exclude_deep_snow and masks_02_texture:
 		m2_img = masks_02_texture.get_image()
 		if m2_img and m2_img.is_compressed():
 			m2_img.decompress()
@@ -445,7 +757,9 @@ func _sample_local(mesh: Mesh, limit: int,
 		var uvs := PackedVector2Array()
 		if uv_value is PackedVector2Array:
 			uvs = uv_value
-		var custom_value: Variant = arrays[Mesh.ARRAY_CUSTOM0]
+		var custom_value: Variant = null
+		if arrays.size() > Mesh.ARRAY_CUSTOM0:
+			custom_value = arrays[Mesh.ARRAY_CUSTOM0]
 		var custom0 := PackedFloat32Array()
 		if custom_value is PackedFloat32Array:
 			custom0 = custom_value
@@ -464,6 +778,8 @@ func _sample_local(mesh: Mesh, limit: int,
 
 		var has_uv := uvs.size() == vertices.size()
 		var has_scatter := custom0.size() == vertices.size() * SCATTER_WORD_COUNT
+		if not has_scatter:
+			push_warning("[Scatter] Surface %d of %s has no RGBA_FLOAT Scatter payload; its faces receive zero tags." % [surface_index, mesh.resource_path])
 
 		for triangle_index in range(int(indices.size() / 3)):
 			var base := triangle_index * 3
@@ -473,9 +789,9 @@ func _sample_local(mesh: Mesh, limit: int,
 			if i0 < 0 or i1 < 0 or i2 < 0 or i0 >= vertices.size() or i1 >= vertices.size() or i2 >= vertices.size():
 				continue
 
-			var v0 := vertices[i0]
-			var v1 := vertices[i1]
-			var v2 := vertices[i2]
+			var v0 := mesh_to_scatter * vertices[i0]
+			var v1 := mesh_to_scatter * vertices[i1]
+			var v2 := mesh_to_scatter * vertices[i2]
 			var e1 := v1 - v0
 			var e2 := v2 - v0
 			var cross := e1.cross(e2)
@@ -591,12 +907,10 @@ func _sample_local(mesh: Mesh, limit: int,
 								if existing.distance_squared_to(point) < spacing_sq:
 									too_close = true
 									break
-						if too_close:
-							break
 					if too_close:
-					break
+						break
 				if too_close:
-				break
+					break
 			if too_close:
 				continue
 
