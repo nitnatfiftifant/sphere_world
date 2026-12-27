@@ -1,32 +1,25 @@
 bl_info = {
     "name": "SphereWorld Water",
     "author": "SphereWorld",
-    "version": (0, 1, 0),
+    "version": (0, 1, 1),
     "blender": (4, 5, 0),
     "location": "View3D > Sidebar > SW Water",
     "description": "Independent authoring and GLB export for SphereWorld water bodies",
     "category": "3D View",
 }
 
-"""SphereWorld Water 0.1.0
+"""SphereWorld Water 0.1.1
 
-A deliberately separate add-on and Blender scene for authoring water.
+Independent Blender authoring for WaterBody / WaterSurface / WaterVolume.
+Water is authored in a dedicated Blender Scene. The source SphereWorld is
+shown there as a collection instance and is never part of a WaterBody export.
 
-The main SphereWorld add-on scans all mesh objects in its source scene when a
-single World Root is present. For that reason a separate collection in the
-same scene is NOT an isolation boundary. This add-on creates a dedicated
-"SW Water Authoring" scene and displays the source world as a collection
-instance. Water geometry is authored in the dedicated scene and exported one
-WaterBody at a time as GLB.
-
-Export contract (schema 1):
-- One root Empty per WaterBody, tagged with sww_water_role="body".
-- Mesh children tagged as "surface" or "volume".
-- Every node carries sww_water_schema and sww_water_body_id custom properties.
-- WaterVolume meshes must be closed manifold geometry.
-- GLB export includes node extras when the installed glTF exporter supports it.
-- Water volumes are exported as geometry only. Godot conversion into Area3D /
-  collision shapes is intentionally a separate runtime stage.
+GLB schema 1:
+- WaterBody root Empty: sww_water_role="body"
+- Mesh children: sww_water_role="surface" or "volume"
+- Every node: sww_water_schema and sww_water_body_id
+- Export is restricted to the active authoring Scene and selected Body objects.
+- Mesh modifiers are evaluated for volume validation and applied during export.
 """
 
 import bpy
@@ -72,28 +65,31 @@ def _find_world_root(scene):
 
 
 def _find_reference_collection(root):
-    """Choose the root's broadest owning collection as a viewport reference."""
+    """Choose the broadest collection that owns the SphereWorld root."""
     if root is None:
         return None
     collections = list(root.users_collection)
     if not collections:
         return None
 
-    def recursive_object_count(collection):
+    def recursive_object_count(collection, visited=None):
+        if visited is None:
+            visited = set()
+        if collection.name_full in visited:
+            return 0
+        visited.add(collection.name_full)
         count = len(collection.objects)
         for child in collection.children:
-            count += recursive_object_count(child)
+            count += recursive_object_count(child, visited)
         return count
 
-    preferred = [c for c in collections if c.name == "SphereWorld"]
+    preferred = [collection for collection in collections if collection.name == "SphereWorld"]
     candidates = preferred if preferred else collections
     return max(candidates, key=recursive_object_count)
 
 
 def _ensure_scene_collection(scene, name):
-    # Collections are global datablocks. Never reuse a same-named collection
-    # that belongs to the source scene, or water meshes could leak into its
-    # main SphereWorld export scan.
+    """Create a collection under this Scene only; never reuse another Scene's collection."""
     collection = scene.collection.children.get(name)
     if collection is None:
         collection = bpy.data.collections.new(name)
@@ -103,9 +99,12 @@ def _ensure_scene_collection(scene, name):
 
 def _ensure_water_scene(source_scene, source_collection):
     water_scene = next(
-        (candidate for candidate in bpy.data.scenes
-         if _is_water_scene(candidate)
-         and candidate.get(WATER_SOURCE_SCENE_KEY) == source_scene.name),
+        (
+            candidate
+            for candidate in bpy.data.scenes
+            if _is_water_scene(candidate)
+            and candidate.get(WATER_SOURCE_SCENE_KEY) == source_scene.name
+        ),
         None,
     )
     if water_scene is None:
@@ -114,16 +113,11 @@ def _ensure_water_scene(source_scene, source_collection):
     water_scene["sww_water_authoring_scene"] = True
     water_scene[WATER_SOURCE_SCENE_KEY] = source_scene.name
 
-    reference_collection = _ensure_scene_collection(
-        water_scene, WATER_REFERENCE_COLLECTION_NAME
-    )
-    water_collection = _ensure_scene_collection(
-        water_scene, WATER_MASTER_COLLECTION_NAME
-    )
+    reference_collection = _ensure_scene_collection(water_scene, WATER_REFERENCE_COLLECTION_NAME)
+    _ensure_scene_collection(water_scene, WATER_MASTER_COLLECTION_NAME)
 
     reference = next(
-        (obj for obj in reference_collection.objects
-         if bool(obj.get("sww_water_world_reference", False))),
+        (obj for obj in reference_collection.objects if bool(obj.get("sww_water_world_reference", False))),
         None,
     )
     if reference is None:
@@ -140,7 +134,7 @@ def _ensure_water_scene(source_scene, source_collection):
     reference["sww_water_world_reference"] = True
     reference["sww_water_reference_scene"] = source_scene.name
 
-    return water_scene, water_collection
+    return water_scene
 
 
 def _get_water_body_root(obj):
@@ -159,7 +153,6 @@ def _get_body_root_from_context(context):
     root = _get_water_body_root(active) if active is not None else None
     if root is not None:
         return root
-
     for obj in context.selected_objects:
         root = _get_water_body_root(obj)
         if root is not None:
@@ -227,51 +220,81 @@ def _duplicate_water_mesh(source, body_root, body_collection, role):
     return duplicate
 
 
-def _validate_closed_mesh(mesh):
-    if mesh is None or len(mesh.polygons) == 0:
-        return False, "The volume mesh has no faces."
+# -----------------------------------------------------------------------------
+# EVALUATED GEOMETRY VALIDATION
+# -----------------------------------------------------------------------------
 
-    bm = bmesh.new()
+
+def _validate_closed_object(obj, depsgraph=None):
+    """Validate the evaluated result, including the object's modifier stack."""
+    if obj is None or obj.type != "MESH":
+        return False, "The volume source must be a mesh object."
+
+    if depsgraph is None:
+        depsgraph = bpy.context.evaluated_depsgraph_get()
+
+    evaluated_object = None
+    evaluated_mesh = None
+    bm = None
     try:
-        bm.from_mesh(mesh)
+        evaluated_object = obj.evaluated_get(depsgraph)
+        evaluated_mesh = evaluated_object.to_mesh(
+            preserve_all_data_layers=False,
+            depsgraph=depsgraph,
+        )
+        if evaluated_mesh is None or len(evaluated_mesh.polygons) == 0:
+            return False, "The evaluated volume has no faces."
+
+        bm = bmesh.new()
+        bm.from_mesh(evaluated_mesh)
         if not bm.faces:
-            return False, "The volume mesh has no faces."
+            return False, "The evaluated volume has no faces."
 
         open_or_nonmanifold = [edge for edge in bm.edges if not edge.is_manifold]
         if open_or_nonmanifold:
             return False, (
-                f"The volume is not closed manifold: {len(open_or_nonmanifold)} "
+                f"The evaluated volume is not closed manifold: {len(open_or_nonmanifold)} "
                 "boundary/non-manifold edge(s). Close holes and remove loose edges."
             )
 
+        loose_vertices = [vertex for vertex in bm.verts if not vertex.link_faces]
+        if loose_vertices:
+            return False, f"The evaluated volume contains {len(loose_vertices)} loose vertex/vertices."
+
+        bm.normal_update()
         signed_volume = bm.calc_volume(signed=True)
         if abs(signed_volume) < 1.0e-8:
-            return False, "The volume mesh encloses no measurable volume. Check its geometry."
+            return False, "The evaluated volume encloses no measurable volume. Check its geometry and normals."
 
-        return True, "Closed manifold volume."
+        return True, "Evaluated geometry is closed manifold and encloses a measurable volume."
+    except Exception as exc:
+        return False, f"Could not evaluate volume geometry: {type(exc).__name__}: {exc}"
     finally:
-        bm.free()
+        if bm is not None:
+            bm.free()
+        if evaluated_object is not None and evaluated_mesh is not None:
+            evaluated_object.to_mesh_clear()
 
 
 def _body_members(root):
     collection = _get_body_collection(root)
-    if collection is None:
-        return []
-    return list(collection.objects)
+    return list(collection.objects) if collection is not None else []
 
 
 def _count_body_roles(root):
     surfaces = 0
     volumes = 0
     for obj in _body_members(root):
-        if obj.get(WATER_ROLE_KEY) == "surface" and obj.type == "MESH":
+        if obj.type != "MESH":
+            continue
+        if obj.get(WATER_ROLE_KEY) == "surface":
             surfaces += 1
-        elif obj.get(WATER_ROLE_KEY) == "volume" and obj.type == "MESH":
+        elif obj.get(WATER_ROLE_KEY) == "volume":
             volumes += 1
     return surfaces, volumes
 
 
-def _validate_body(root):
+def _validate_body(root, depsgraph=None):
     if root is None or root.get(WATER_ROLE_KEY) != "body":
         return False, ["No active WaterBody found."]
 
@@ -279,18 +302,29 @@ def _validate_body(root):
     if collection is None:
         return False, ["The WaterBody collection is missing or its ID does not match the root."]
 
+    body_id = str(root.get(WATER_ID_KEY, ""))
+    if not body_id:
+        return False, ["The WaterBody has no persistent ID."]
+
     errors = []
-    surfaces, volumes = _count_body_roles(root)
+    surfaces, _volumes = _count_body_roles(root)
     if surfaces < 1:
         errors.append("WaterBody needs at least one WaterSurface mesh.")
 
     for obj in collection.objects:
         if obj == root:
             continue
-        if obj.get(WATER_ID_KEY) != root.get(WATER_ID_KEY):
+        if str(obj.get(WATER_ID_KEY, "")) != body_id:
             errors.append(f"{obj.name}: WaterBody ID does not match its root.")
-        if obj.get(WATER_ROLE_KEY) == "volume" and obj.type == "MESH":
-            valid, message = _validate_closed_mesh(obj.data)
+        role = obj.get(WATER_ROLE_KEY)
+        if role not in {"surface", "volume"}:
+            errors.append(f"{obj.name}: unknown WaterBody object role '{role}'.")
+            continue
+        if obj.type != "MESH":
+            errors.append(f"{obj.name}: Water{role.title()} must be a mesh.")
+            continue
+        if role == "volume":
+            valid, message = _validate_closed_object(obj, depsgraph)
             if not valid:
                 errors.append(f"{obj.name}: {message}")
 
@@ -320,9 +354,7 @@ class SWW_OT_OpenWorkspace(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        if context.scene is None or _is_water_scene(context.scene):
-            return False
-        return _find_world_root(context.scene) is not None
+        return context.scene is not None and not _is_water_scene(context.scene) and _find_world_root(context.scene) is not None
 
     def execute(self, context):
         source_scene = context.scene
@@ -337,13 +369,11 @@ class SWW_OT_OpenWorkspace(bpy.types.Operator):
             return {"CANCELLED"}
 
         try:
-            water_scene, _water_collection = _ensure_water_scene(
-                source_scene, source_collection
-            )
+            water_scene = _ensure_water_scene(source_scene, source_collection)
             if context.window is not None:
                 context.window.scene = water_scene
         except Exception as exc:
-            self.report({"ERROR"}, f"Could not open Water Authoring Scene: {exc}")
+            self.report({"ERROR"}, f"Could not open Water Authoring Scene: {type(exc).__name__}: {exc}")
             return {"CANCELLED"}
 
         self.report({"INFO"}, "Water Authoring Scene is ready. The source world is a non-editable reference instance.")
@@ -391,9 +421,7 @@ class SWW_OT_CreateWaterBody(bpy.types.Operator):
             self.report({"ERROR"}, "Select a source mesh that is not already part of a WaterBody.")
             return {"CANCELLED"}
 
-        master_collection = _ensure_scene_collection(
-            context.scene, WATER_MASTER_COLLECTION_NAME
-        )
+        master_collection = _ensure_scene_collection(context.scene, WATER_MASTER_COLLECTION_NAME)
         body_id = uuid.uuid4().hex
         body_name = f"WaterBody_{source.name}"
         body_collection = bpy.data.collections.new(body_name)
@@ -410,13 +438,11 @@ class SWW_OT_CreateWaterBody(bpy.types.Operator):
         root["sww_water_name"] = source.name
 
         try:
-            surface = _duplicate_water_mesh(
-                source, root, body_collection, "surface"
-            )
+            surface = _duplicate_water_mesh(source, root, body_collection, "surface")
         except Exception as exc:
             bpy.data.objects.remove(root, do_unlink=True)
             bpy.data.collections.remove(body_collection)
-            self.report({"ERROR"}, f"Could not create WaterSurface: {exc}")
+            self.report({"ERROR"}, f"Could not create WaterSurface: {type(exc).__name__}: {exc}")
             return {"CANCELLED"}
 
         _select_objects(context, [root, surface], surface)
@@ -441,10 +467,13 @@ class SWW_OT_AddWaterSurface(bpy.types.Operator):
         root = _get_body_root_from_context(context)
         source = _source_mesh_from_context(context, root)
         collection = _get_body_collection(root)
+        if source is None or collection is None:
+            self.report({"ERROR"}, "Select a WaterBody and a separate source mesh.")
+            return {"CANCELLED"}
         try:
             surface = _duplicate_water_mesh(source, root, collection, "surface")
         except Exception as exc:
-            self.report({"ERROR"}, f"Could not add WaterSurface: {exc}")
+            self.report({"ERROR"}, f"Could not add WaterSurface: {type(exc).__name__}: {exc}")
             return {"CANCELLED"}
         _select_objects(context, [surface], surface)
         self.report({"INFO"}, f"Added {surface.name} to {root.name}.")
@@ -454,7 +483,7 @@ class SWW_OT_AddWaterSurface(bpy.types.Operator):
 class SWW_OT_AddWaterVolume(bpy.types.Operator):
     bl_idname = "sww.add_water_volume"
     bl_label = "Add Selected Mesh as WaterVolume"
-    bl_description = "Duplicate a closed mesh into the active WaterBody as a detection-volume source"
+    bl_description = "Validate and duplicate a closed evaluated mesh into the active WaterBody as its volume source"
     bl_options = {"REGISTER", "UNDO"}
 
     @classmethod
@@ -462,33 +491,32 @@ class SWW_OT_AddWaterVolume(bpy.types.Operator):
         if not _is_water_scene(context.scene) or context.mode != "OBJECT":
             return False
         root = _get_body_root_from_context(context)
-        source = _source_mesh_from_context(context, root) if root is not None else None
-        if root is None or source is None:
-            return False
-        valid, _message = _validate_closed_mesh(source.data)
-        return valid
+        return root is not None and _source_mesh_from_context(context, root) is not None
 
     def execute(self, context):
         root = _get_body_root_from_context(context)
-        source = _source_mesh_from_context(context, root)
+        source = _source_mesh_from_context(context, root) if root is not None else None
         if root is None or source is None:
-            self.report({"ERROR"}, "Select a WaterBody and a separate closed mesh to use as its volume.")
+            self.report({"ERROR"}, "Select a WaterBody and a separate mesh to use as its volume.")
             return {"CANCELLED"}
 
-        valid, message = _validate_closed_mesh(source.data)
+        valid, message = _validate_closed_object(source, context.evaluated_depsgraph_get())
         if not valid:
             self.report({"ERROR"}, message)
             return {"CANCELLED"}
 
         collection = _get_body_collection(root)
+        if collection is None:
+            self.report({"ERROR"}, "The WaterBody collection is missing.")
+            return {"CANCELLED"}
         try:
             volume = _duplicate_water_mesh(source, root, collection, "volume")
         except Exception as exc:
-            self.report({"ERROR"}, f"Could not add WaterVolume: {exc}")
+            self.report({"ERROR"}, f"Could not add WaterVolume: {type(exc).__name__}: {exc}")
             return {"CANCELLED"}
 
         _select_objects(context, [volume], volume)
-        self.report({"INFO"}, f"Added closed WaterVolume {volume.name} to {root.name}.")
+        self.report({"INFO"}, f"Added closed WaterVolume {volume.name}.")
         return {"FINISHED"}
 
 
@@ -503,15 +531,14 @@ class SWW_OT_SelectWaterBody(bpy.types.Operator):
 
     def execute(self, context):
         root = _get_body_root_from_context(context)
-        members = _body_members(root)
-        _select_objects(context, members, root)
+        _select_objects(context, _body_members(root), root)
         return {"FINISHED"}
 
 
 class SWW_OT_ValidateWaterBody(bpy.types.Operator):
     bl_idname = "sww.validate_water_body"
     bl_label = "Validate WaterBody"
-    bl_description = "Check body structure and require all WaterVolumes to be closed manifold meshes"
+    bl_description = "Validate WaterBody roles and evaluated, closed WaterVolume geometry"
 
     @classmethod
     def poll(cls, context):
@@ -519,21 +546,21 @@ class SWW_OT_ValidateWaterBody(bpy.types.Operator):
 
     def execute(self, context):
         root = _get_body_root_from_context(context)
-        valid, errors = _validate_body(root)
+        valid, errors = _validate_body(root, context.evaluated_depsgraph_get())
         if valid:
             surfaces, volumes = _count_body_roles(root)
             self.report({"INFO"}, f"Valid WaterBody: {surfaces} surface(s), {volumes} closed volume(s).")
             return {"FINISHED"}
         for message in errors:
             print(f"[SphereWorld Water] {message}")
-        self.report({"ERROR"}, "WaterBody validation failed. See the system console for details.")
+        self.report({"ERROR"}, f"WaterBody validation failed ({len(errors)} issue(s)). See the system console.")
         return {"CANCELLED"}
 
 
 class SWW_OT_ExportWaterBody(bpy.types.Operator, ExportHelper):
     bl_idname = "sww.export_water_body"
     bl_label = "Export WaterBody as GLB"
-    bl_description = "Export only the active WaterBody, including role/ID metadata as glTF extras"
+    bl_description = "Export only the active WaterBody from the active authoring Scene, including node extras"
     filename_ext = ".glb"
     filter_glob: StringProperty(default="*.glb", options={"HIDDEN"})
 
@@ -548,8 +575,12 @@ class SWW_OT_ExportWaterBody(bpy.types.Operator, ExportHelper):
         return ExportHelper.invoke(self, context, event)
 
     def execute(self, context):
+        if not _is_water_scene(context.scene):
+            self.report({"ERROR"}, "The active Scene is not a SphereWorld Water authoring Scene.")
+            return {"CANCELLED"}
+
         root = _get_body_root_from_context(context)
-        valid, errors = _validate_body(root)
+        valid, errors = _validate_body(root, context.evaluated_depsgraph_get())
         if not valid:
             for message in errors:
                 print(f"[SphereWorld Water] {message}")
@@ -557,13 +588,21 @@ class SWW_OT_ExportWaterBody(bpy.types.Operator, ExportHelper):
             return {"CANCELLED"}
 
         collection = _get_body_collection(root)
-        members = list(collection.objects)
-        if not members:
-            self.report({"ERROR"}, "The WaterBody collection is empty.")
+        members = _body_members(root)
+        if collection is None or not members:
+            self.report({"ERROR"}, "The WaterBody collection is empty or missing.")
             return {"CANCELLED"}
 
-        if not hasattr(bpy.ops, "export_scene") or not hasattr(bpy.ops.export_scene, "gltf"):
+        gltf_operator = getattr(getattr(bpy.ops, "export_scene", None), "gltf", None)
+        if gltf_operator is None:
             self.report({"ERROR"}, "The Blender glTF 2.0 exporter is not enabled.")
+            return {"CANCELLED"}
+
+        available = {prop.identifier for prop in gltf_operator.get_rna_type().properties}
+        required = {"use_active_scene", "use_selection", "export_format"}
+        missing = sorted(required - available)
+        if missing:
+            self.report({"ERROR"}, "The installed glTF exporter lacks required options: " + ", ".join(missing))
             return {"CANCELLED"}
 
         filepath = bpy.path.ensure_ext(bpy.path.abspath(self.filepath), ".glb")
@@ -572,20 +611,22 @@ class SWW_OT_ExportWaterBody(bpy.types.Operator, ExportHelper):
 
         try:
             _select_objects(context, members, root)
-            gltf_operator = bpy.ops.export_scene.gltf
-            available = {
-                prop.identifier
-                for prop in gltf_operator.get_rna_type().properties
-            }
             kwargs = {
                 "filepath": filepath,
                 "export_format": "GLB",
                 "use_selection": True,
+                "use_active_scene": True,
             }
             if "export_extras" in available:
                 kwargs["export_extras"] = True
             if "export_apply" in available:
-                kwargs["export_apply"] = False
+                kwargs["export_apply"] = True
+            if "export_animations" in available:
+                kwargs["export_animations"] = False
+            if "export_cameras" in available:
+                kwargs["export_cameras"] = False
+            if "export_lights" in available:
+                kwargs["export_lights"] = False
 
             result = gltf_operator(**kwargs)
             if "FINISHED" not in result:
@@ -603,7 +644,7 @@ class SWW_OT_ExportWaterBody(bpy.types.Operator, ExportHelper):
             if previous_active is not None and previous_active.name in context.view_layer.objects:
                 context.view_layer.objects.active = previous_active
 
-        self.report({"INFO"}, f"Exported {root.name}: {filepath}")
+        self.report({"INFO"}, f"Exported {root.name} from the active Scene: {filepath}")
         return {"FINISHED"}
 
 
@@ -643,7 +684,7 @@ class SWW_PT_MainPanel(bpy.types.Panel):
         if root is None:
             create = layout.box()
             create.label(text="1. Create a WaterBody", icon="OUTLINER_COLLECTION")
-            create.label(text="Select a mesh that represents the water surface.")
+            create.label(text="Select a mesh representing the water surface.")
             create.label(text="The source object is duplicated, never moved or modified.")
             create.operator("sww.create_water_body", text="Create from Selected Mesh", icon="ADD")
             return
@@ -651,7 +692,7 @@ class SWW_PT_MainPanel(bpy.types.Panel):
         surfaces, volumes = _count_body_roles(root)
         body = layout.box()
         body.label(text=root.name, icon="OUTLINER_COLLECTION")
-        body.label(text=f"Surfaces: {surfaces} | Closed volumes: {volumes}")
+        body.label(text=f"Surfaces: {surfaces} | Volumes: {volumes}")
         body.operator("sww.select_water_body", text="Select Body Objects", icon="RESTRICT_SELECT_OFF")
 
         geometry = layout.box()
@@ -664,7 +705,7 @@ class SWW_PT_MainPanel(bpy.types.Panel):
         export.label(text="3. Validate and Export", icon="EXPORT")
         export.operator("sww.validate_water_body", text="Validate WaterBody", icon="CHECKMARK")
         export.operator("sww.export_water_body", text="Export WaterBody as GLB", icon="EXPORT")
-        export.label(text="Only this WaterBody is exported; world reference is excluded.")
+        export.label(text="Only the active WaterBody and active Scene are exported.")
 
 
 # -----------------------------------------------------------------------------
