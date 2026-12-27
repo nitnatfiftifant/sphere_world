@@ -1,99 +1,54 @@
-# 🌍 SphereWorld
+# SphereWorld — Stage 10: Preserve Far Silhouettes + Dither Cross-Fade
 
-**RPG от первого лица внутри полой сферической планеты с инвертированной гравитацией.**
+Stage 9 confirmed that the runtime selector works, but exposed a visible near/far pop. There were two contributors:
 
-Действие разворачивается на внутренней поверхности мира радиусом ~1 км. В центре — солнце-сингулярность, вокруг которой вращаются осколки разрушенной луны и древние конструкты, создающие фрагментированный день и ночь. Игрок видит противоположную сторону мира прямо над головой.
+1. The selector replaced a cluster's near meshes with one far mesh in a single frame.
+2. The far bake used the deepest LOD in every region. That reduced 458,780 source triangles to 55,608 (87.88% reduction), or about 5.5 triangles per original placement on average. This can remove small branches and foliage cards, not merely simplify them.
 
-> Подробный лор мира (космология, расы, хронология, ключевые сущности) — в [`doc/Дизайн мира.md`](doc/Дизайн%20мира.md).
+Stage 10 addresses both without changing the existing near-region data or collisions.
 
----
+## Files to replace
 
-## ✨ Ключевые особенности
+Replace all three files in the project:
 
-- **Полый сферический мир** — инвертированная гравитация, нет горизонта, видна противоположная сторона планеты
-- **Солнце-сингулярность в центре** — источник магии и гравитации, отталкивающей от себя
-- **Фрагментированный день/ночь** — осколки луны и конструкты создают подвижные пятна тени на поверхности
-- **Ретро-фото визуальный стиль** — плёночное зерно, мягкий контраст, виньетка, локальная цветокоррекция по регионам
-- **Глубокий лор** — древо рас (Альви, Великие, Архонты, Духи), три эпохи войн, Прорыв Ядра, Дракон — живая тюрьма зергов
-- **Ручной левел-дизайн** — мир строится вручную, без процедурной генерации
+- `environment/editor/bake_far_field_cluster_meshes.gd`
+- `environment/runtime/sw_environment_far_field_renderer.gd`
+- `environment/shaders/sw_environment_merged.gdshader`
 
----
+The resource class, far-field index, near-region mesh library, spatial index, collision manager and preview scene are unchanged.
 
-## 🎮 Геймплей
+## Change 1: less aggressive far geometry
 
-Игра начинается в тюрьме доминирующей фракции людей. Игрока ведут на казнь, но в этот момент просыпается Дракон — существо, видное из любой точки мира, и уничтожает тюрьму. Это отправная точка для исследования поверхности сферы, её биомов, руин и поселений разных рас.
+The far bake now selects the **next-to-deepest available built-in LOD** per near region:
 
----
+- 1 LOD level: select LOD1.
+- 2 levels: select LOD1, not LOD2.
+- 3 levels: select LOD2, not LOD3.
+- 4 levels: select LOD3, not LOD4.
+- No LOD: keep the original base indices.
 
-## 🗂️ Структура проекта
+Based on the current `region_mesh_lod_report.txt`, this should produce about 129,532 far triangles instead of 55,608. That's still about 71.8% fewer triangles than the source geometry, but preserves considerably more of each tree's shape. The editor script calculates and validates the real result during the bake.
 
-```
-sphere_world/
-├── assets/              # Текстуры, меши, шейдеры, аудио
-│   ├── shaders/         # ps_post_shader, water_psx, sun_singularity, ...
-│   ├── sphere_terrain/  # Геометрия сферы, маски биомов
-│   └── trees/           # Модели деревьев и кустов
-├── code/                # Служебные скрипты
-├── doc/                 # Дизайн-документы
-│   └── Дизайн мира.md   # Полный лор проекта
-├── gravity/             # Система сферической гравитации
-├── items/weapons/       # Предметы и оружие
-├── level/               # Сцены и скрипты мира
-│   ├── level.tscn       # Главная сцена
-│   ├── meshes_trees.gd  # Размещение растительности по маскам
-│   ├── sun_pivot.gd     # Орбитальное солнце
-│   └── underwater_controller.gd
-├── player/              # Игрок и контроллеры
-│   ├── player.tscn
-│   └── footsteps_controller.gd
-├── resources/           # Resource-классы (данные предметов, рас, ...)
-├── systems/             # Глобальные системы
-│   └── surface_system.gd  # Определение типа поверхности
-└── test/                # Тестовые сцены
-```
+Run `environment/editor/bake_far_field_cluster_meshes.gd` after replacing it. It overwrites only `environment/data/far_field_mesh_library.res` and its report. It does not modify the source near meshes, LODs, spatial index, placements or collision profiles.
 
----
+## Change 2: screen-space dither cross-fade
 
-## 🚧 Текущий статус
+The runtime renderer now blends representations through complementary screen-space dither masks using per-instance scalar shader uniforms. Near and far representations share the same ShaderMaterial; no unique material is created per region or cluster.
 
-**Готово:**
-- Базовая полая сфера как игровой мир
-- Система сферической гравитации с плавным выравниванием персонажа
-- Определение типа поверхности под ногами (трава, камень, снег, вода, ...)
-- Звуки и частицы шагов по разным материалам
-- Ретро-фото пост-обработка и шейдер солнца-сингулярности
-- Шейдеры воды и подводного эффекта
-- MultiMesh-размещение деревьев по маскам
-- Дизайн-документ мира
+- Projected cluster diameter >= 320 px: near geometry only.
+- Projected cluster diameter <= 240 px: far geometry only.
+- Between 240 and 320 px: near and far representations fade through complementary pixel masks.
 
-**В планах:**
-- Модульная структура мира (разбиение на чанки)
-- Инструменты для Blender для создания геометрии на сфере
-- Сцена вступления (тюрьма, казнь, пробуждение Дракона)
-- Ресурс-система прогрессии (особенно для Автоматонов)
-- Доработка звукового дизайна и эмбиента
+The ordinary renderer's default per-instance fade is 1.0, so its appearance is unchanged. The collision manager remains fully independent from renderer visibility.
 
----
+## Runtime test
 
-## ⚙️ Требования
+1. Replace the three files above.
+2. Run `environment/editor/bake_far_field_cluster_meshes.gd` via File -> Run.
+3. Check `environment/data/far_field_mesh_bake_report.txt`: expect 288 far surfaces and roughly 129,532 triangles. The report must finish with validation passed after save/reload.
+4. Reopen `environment/tests/environment_far_field_preview.tscn` and run it with F6.
+5. F7 still cycles `AUTO -> FORCE_NEAR -> FORCE_FAR -> AUTO`.
+6. In AUTO, move slowly through the transition band. Trees should change representation gradually rather than vanish in one frame.
+7. Check FORCE_NEAR and FORCE_FAR separately. A few small branches may still be simplified at full far, but whole trees should not be missing from the source cluster geometry.
 
-- **Godot Engine 4.8+** (Forward+ рендерер)
-- **Jolt Physics** (включён в настройках проекта)
-- **Direct3D 12** (рекомендуемый драйвер на Windows)
-
----
-
-## 📖 Документация
-
-- [`doc/Дизайн мира.md`](doc/Дизайн%20мира.md) — космология, расы, хронология, ключевые сущности, геймдизайн
-- [`PROJECT_DESCRIPTION.md`](PROJECT_DESCRIPTION.md) — техническое описание проекта
-
----
-
-## 📝 Лицензия
-
-Проект находится в разработке. Все права защищены.
-
----
-
-*«Куда ни посмотришь — везде поверхность. А если посмотреть вверх — увидишь противоположную сторону мира.»*
+This update has not been run in the user's Godot environment. If the shader compiler or bake script reports an error, send the exact Output text before modifying any other project resources.
