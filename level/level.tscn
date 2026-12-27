@@ -52,6 +52,13 @@
 [ext_resource type="Shader" uid="uid://cw1e0qw4pjrfs" path="res://assets/shaders/ps_post_shader.gdshader" id="56_psxsh"]
 [ext_resource type="Shader" uid="uid://dm2521mp3bh48" path="res://assets/shaders/sun_singularity.gdshader" id="60_sun"]
 [ext_resource type="Script" uid="uid://cuyj5h343baof" path="res://systems/surface_system.gd" id="61_surf"]
+[ext_resource type="PackedScene" uid="uid://cp3ax1bhg7h66" path="res://player/player.tscn" id="1_7lnir"]
+[ext_resource type="PackedScene" path="res://assets/trees/scatter_palette.tscn" id="10_5w0cv"]
+[ext_resource type="PackedScene" uid="uid://durg3whofh8rv" path="res://objects/house.tscn" id="4_vkbyq"]
+[ext_resource type="PackedScene" uid="uid://dy7q2myrbg0mq" path="res://assets/pyramide/build_test-col.glb" id="54_53vbi"]
+[ext_resource type="PackedScene" uid="uid://bkfruepek45qs" path="res://assets/pyramide/pyramide_col.glb" id="55_xr58e"]
+[ext_resource type="PackedScene" uid="uid://bd75fcnlk8e5a" path="res://items/collectables/collectible.tscn" id="106_fj27p"]
+[ext_resource type="PackedScene" uid="uid://cuohlt4ayblis" path="res://assets/sphere_terrain/Untitled.glb" id="105_yy0t1"]
 [sub_resource type="Environment" id="Environment_world"]
 background_mode = 1
 ambient_light_source = 1
