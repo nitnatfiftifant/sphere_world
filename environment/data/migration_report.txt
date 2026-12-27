@@ -1,0 +1,51 @@
+SphereWorld environment placement migration
+Source scene: res://level/level.tscn
+Species: 44
+Placements: 10091
+Skipped non-MultiMesh child nodes: 0
+
+Per-species placement counts:
+Bush01: 240
+Bush02: 228
+Bush03: 227
+Bush04: 219
+Bush05: 222
+Bush06: 207
+Bush07: 247
+Bush08: 242
+Tree01: 217
+Tree02: 241
+Tree03: 230
+Tree04: 239
+Tree05: 216
+Tree06: 221
+Tree07: 221
+Tree08: 256
+Tree09: 215
+Tree10: 220
+Tree11: 248
+Tree12: 235
+Tree13: 237
+Tree14: 226
+Tree15: 242
+Tree16: 227
+Tree17: 221
+Tree18: 214
+Tree19: 222
+Tree20: 215
+Tree21: 210
+Tree22: 215
+Tree23: 258
+Tree24: 261
+Tree25: 242
+Tree26: 230
+Tree27: 219
+Tree28: 230
+Tree29: 225
+Tree30: 223
+Tree31: 245
+Tree32: 241
+Tree33: 231
+Tree34: 225
+Tree35: 218
+Tree36: 223
