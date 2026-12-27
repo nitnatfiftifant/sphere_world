@@ -1,14 +1,17 @@
 class_name SWWaterController
 extends Node
 
-## Player-side camera water detection and hard-switched underwater overlay.
-## Water movement remains outside this component for now.
+## Checks the camera position against registered WaterBody convex volumes.
+## No tiny Area3D probe is attached to the camera: PhysicsDirectSpaceState is
+## queried at the camera's actual world position instead.
 
-const WATER_AREA_COLLISION_LAYER: int = 1 << 19
+const UNDERWATER_MATERIAL: ShaderMaterial = preload(
+	"res://systems/water/materials/underwater_post_process_material.tres"
+)
 
 @export var camera_path: NodePath = NodePath("../Head/Camera3D")
-@export_range(0.001, 0.03, 0.001) var camera_probe_radius: float = 0.004
 @export var debug_transitions: bool = true
+@export var debug_force_underwater: bool = false
 
 signal camera_entered_water(water_area: Area3D)
 signal camera_exited_water(water_area: Area3D)
@@ -17,10 +20,11 @@ var is_camera_underwater: bool = false
 
 var _character: CharacterController
 var _camera: Camera3D
-var _camera_probe: Area3D
 var _overlay: ColorRect
+var _overlay_layer: CanvasLayer
 var _overlay_material: ShaderMaterial
-var _overlapping_water_areas: Dictionary = {}
+var _active_water_area: Area3D
+var _reported_water_body_count: bool = false
 
 
 func _ready() -> void:
@@ -36,106 +40,100 @@ func _ready() -> void:
 		set_physics_process(false)
 		return
 
-	_overlay = get_node_or_null("UnderwaterOverlay/ColorRect") as ColorRect
+	_ensure_overlay()
 	if _overlay == null:
-		push_error("[SWWaterController] UnderwaterOverlay/ColorRect is missing.")
+		push_error("[SWWaterController] Could not create the underwater overlay.")
 		set_physics_process(false)
 		return
 
 	var source_material := _overlay.material as ShaderMaterial
 	if source_material == null:
-		push_error("[SWWaterController] Underwater ColorRect has no ShaderMaterial.")
-		set_physics_process(false)
-		return
-
+		source_material = UNDERWATER_MATERIAL
 	_overlay_material = source_material.duplicate(true) as ShaderMaterial
 	_overlay.material = _overlay_material
 	_overlay.visible = false
 
-	_create_camera_probe()
+	_character.is_camera_underwater = false
 	set_physics_process(true)
-	print("[SWWaterController] Ready. Camera probe attached to '%s'." % _camera.get_path())
+	print("[SWWaterController] Ready. Camera='%s'." % _camera.get_path())
 
 
-func _create_camera_probe() -> void:
-	_camera_probe = Area3D.new()
-	_camera_probe.name = "CameraWaterProbe"
-	_camera_probe.collision_layer = 0
-	_camera_probe.collision_mask = WATER_AREA_COLLISION_LAYER
-	_camera_probe.monitoring = true
-	_camera_probe.monitorable = false
+func _ensure_overlay() -> void:
+	_overlay_layer = get_node_or_null("UnderwaterOverlay") as CanvasLayer
+	if _overlay_layer == null:
+		_overlay_layer = CanvasLayer.new()
+		_overlay_layer.name = "UnderwaterOverlay"
+		add_child(_overlay_layer)
 
-	var probe_shape := CollisionShape3D.new()
-	probe_shape.name = "ProbeShape"
-	var sphere := SphereShape3D.new()
-	sphere.radius = maxf(camera_probe_radius, 0.001)
-	probe_shape.shape = sphere
-	_camera_probe.add_child(probe_shape)
+	# Put the effect above ordinary HUD CanvasLayers.
+	_overlay_layer.layer = 127
 
-	_camera_probe.area_entered.connect(_on_camera_probe_area_entered)
-	_camera_probe.area_exited.connect(_on_camera_probe_area_exited)
-	_camera.add_child(_camera_probe)
-	_camera_probe.position = Vector3.ZERO
+	_overlay = _overlay_layer.get_node_or_null("ColorRect") as ColorRect
+	if _overlay == null:
+		_overlay = ColorRect.new()
+		_overlay.name = "ColorRect"
+		_overlay_layer.add_child(_overlay)
+
+	_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_overlay.color = Color.WHITE
+	_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_overlay.z_index = 127
+
+	if _overlay.material == null:
+		_overlay.material = UNDERWATER_MATERIAL
 
 
 func _physics_process(_delta: float) -> void:
-	if _camera_probe == null or not is_instance_valid(_camera_probe):
-		return
-
-	# Full overlap refresh also handles spawning already inside a WaterBody and
-	# avoids stale state when several WaterBodies overlap.
-	var current_areas: Dictionary = {}
-	var first_area: Area3D
-	for area in _camera_probe.get_overlapping_areas():
-		if _is_water_area(area):
-			current_areas[area.get_instance_id()] = weakref(area)
-			if first_area == null:
-				first_area = area
-
-	_overlapping_water_areas = current_areas
-	_set_camera_underwater(not _overlapping_water_areas.is_empty(), first_area)
+	if not _reported_water_body_count:
+		var body_count := get_tree().get_nodes_in_group("water_bodies").size()
+		if body_count > 0:
+			print("[SWWaterController] WaterBody runtime(s) detected: %d." % body_count)
+			_reported_water_body_count = true
+	var found_area := _find_camera_water_area()
+	var should_be_underwater := debug_force_underwater or found_area != null
+	_set_camera_underwater(should_be_underwater, found_area)
 
 
-func _on_camera_probe_area_entered(area: Area3D) -> void:
-	if not _is_water_area(area):
-		return
-	_overlapping_water_areas[area.get_instance_id()] = weakref(area)
-	_set_camera_underwater(true, area)
+func _find_camera_water_area() -> Area3D:
+	if _camera == null or not is_instance_valid(_camera):
+		return null
 
+	for water_body in get_tree().get_nodes_in_group("water_bodies"):
+		if not is_instance_valid(water_body):
+			continue
+		if not water_body.has_method("is_point_inside_water"):
+			continue
+		if not bool(water_body.call("is_point_inside_water", _camera.global_position)):
+			continue
 
-func _on_camera_probe_area_exited(area: Area3D) -> void:
-	if not is_instance_valid(area) or not area.is_in_group("water_areas"):
-		return
-	_overlapping_water_areas.erase(area.get_instance_id())
-	_refresh_camera_underwater_state(area)
+		var area := water_body.get("water_area") as Area3D
+		if area != null and is_instance_valid(area):
+			return area
+		return null
 
-
-func _is_water_area(area: Area3D) -> bool:
-	return is_instance_valid(area) and area.is_in_group("water_areas")
-
-
-func _refresh_camera_underwater_state(source_area: Area3D = null) -> void:
-	for area_id in _overlapping_water_areas.keys():
-		var area_ref: WeakRef = _overlapping_water_areas[area_id]
-		var area := area_ref.get_ref() as Area3D
-		if area == null or not is_instance_valid(area):
-			_overlapping_water_areas.erase(area_id)
-	_set_camera_underwater(not _overlapping_water_areas.is_empty(), source_area)
+	return null
 
 
 func _set_camera_underwater(value: bool, source_area: Area3D = null) -> void:
-	if is_camera_underwater == value:
+	if is_camera_underwater == value and _active_water_area == source_area:
 		return
 
+	var was_underwater := is_camera_underwater
 	is_camera_underwater = value
+	_active_water_area = source_area if value else null
 	_character.is_camera_underwater = value
 	_overlay.visible = value
 
-	if value:
+	if value and not was_underwater:
 		if debug_transitions:
-			print("[SWWaterController] Camera entered '%s' at %s." % [source_area.name if source_area != null else "WaterArea", _camera.global_position])
+			print(
+				"[SWWaterController] Camera entered '%s' at %s." % [
+					source_area.name if source_area != null else "WaterArea",
+					_camera.global_position
+				]
+			)
 		camera_entered_water.emit(source_area)
-	else:
+	elif not value and was_underwater:
 		if debug_transitions:
 			print("[SWWaterController] Camera exited water at %s." % _camera.global_position)
 		camera_exited_water.emit(source_area)

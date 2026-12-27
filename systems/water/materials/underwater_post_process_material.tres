@@ -3,19 +3,16 @@
 [ext_resource type="Shader" path="res://systems/water/shaders/underwater_post_process.gdshader" id="1_shader"]
 
 [resource]
-resource_name = "SW_Underwater_PostProcess_RenkaWater"
+resource_name = "SW_Underwater_PostProcess"
 shader = ExtResource("1_shader")
-shader_parameter/absorption_tint = Color(0.62, 0.84, 0.82, 1)
-shader_parameter/haze_color = Color(0.006, 0.052, 0.064, 1)
-shader_parameter/shaft_color = Color(0.48, 0.72, 0.66, 1)
-shader_parameter/absorption_strength = 0.38
-shader_parameter/haze_strength = 0.10
-shader_parameter/saturation = 0.88
-shader_parameter/distortion_strength = 0.00065
-shader_parameter/distortion_speed = 0.10
-shader_parameter/distortion_scale = 25.0
-shader_parameter/light_screen_uv = Vector2(0.5, -0.18)
-shader_parameter/light_shafts_strength = 0.055
-shader_parameter/light_shafts_falloff = 2.0
-shader_parameter/light_shafts_sharpness = 10.0
-shader_parameter/vignette_strength = 0.035
+shader_parameter/absorption_tint = Color(0.54, 0.78, 0.76, 1)
+shader_parameter/haze_color = Color(0.012, 0.075, 0.075, 1)
+shader_parameter/shaft_color = Color(0.42, 0.72, 0.66, 1)
+shader_parameter/absorption_strength = 0.58
+shader_parameter/haze_strength = 0.13
+shader_parameter/saturation = 0.82
+shader_parameter/distortion_strength = 0.0016
+shader_parameter/distortion_speed = 0.14
+shader_parameter/distortion_scale = 18.0
+shader_parameter/light_shafts_strength = 0.1
+shader_parameter/vignette_strength = 0.04

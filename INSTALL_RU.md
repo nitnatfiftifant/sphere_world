@@ -1,46 +1,62 @@
-# SphereWorld Water — исправление подводного эффекта и контроллера
+# SphereWorld Water: исправление обнаружения воды и экранного эффекта
 
-Этот пакет дополняет уже установленный `SphereWorld Water Rework`. Он **не заменяет** рабочую поверхность воды и не содержит повторно `water_body_runtime.gd` или `water_surface.gdshader`.
+Архив рассчитан на текущую структуру проекта SphereWorld / Godot 4.8.
 
 ## Установка
 
-Распаковать содержимое архива в корень Godot-проекта с сохранением путей. Заменяются:
+Распаковать содержимое архива в корень проекта с заменой файлов:
 
-- `systems/water/shaders/underwater_post_process.gdshader`
-- `systems/water/materials/underwater_post_process_material.tres`
+- `systems/water/water_body_runtime.tscn`
 - `systems/water/water_controller.gd`
 - `systems/water/water_controller.tscn`
-- `player/player.tscn`
+- `systems/water/materials/underwater_post_process_material.tres`
+- `systems/water/shaders/underwater_post_process.gdshader`
 
-`player/player.tscn` — полный файл из актуального `main` SphereWorld с инстансом `WaterController`. Если локальная сцена Player содержит ещё не отправленные в GitHub изменения, не перезаписывайте её целиком: сохраните свою сцену и перенесите в неё два элемента из файла пакета:
+Добавить новый файл:
 
-1. External resource `res://systems/water/water_controller.tscn` с уникальным ID ресурса.
-2. Дочерний узел `WaterController`, инстанцирующий этот PackedScene.
+- `systems/water/water_body_runtime_collision.gd`
 
-## Что исправлено
+`player/player.tscn`, `player/player.gd`, `water_body_runtime.gd`, `water_surface.gdshader` и `water_surface_material.tres` не заменяются. Исходный runtime поверхности остаётся базовым классом, а новая collision-реализация подключается через отдельный полный скрипт-наследник.
 
-- Подводная цветокоррекция теперь соответствует тёмной бирюзово-зелёной воде: меньше синего/цианового налёта, меньше общей дымки и виньетки.
-- Искажение экрана стало мягче и менее заметным.
-- Лучи оставлены как слабый стилизованный эффект, без псевдо-привязки к позиции `DirectionalLight3D`.
-- В комплект включены `WaterController` script и сцена полноэкранного overlay.
-- `Player` явно инстанцирует контроллер.
-- Контроллер пишет сообщение `[SWWaterController] Ready...` при успешной инициализации и события входа/выхода камеры из воды.
-- Переключение overlay остаётся мгновенным, без fade.
+## Что изменено
 
-## Проверка в Godot
+1. `water_body_runtime.tscn` использует скрипт-наследник. Существующая генерация и Loop subdivision водной поверхности остаются в исходном `water_body_runtime.gd` без изменений.
+2. Выпуклые формы декомпозиции теперь копируются в `Area3D` как новые `CollisionShape3D` с трансформом, пересчитанным из мирового пространства в пространство `WaterArea`. Временный `StaticBody3D` уничтожается и не остаётся отдельной физической коллизией.
+3. Для декомпозиции включена нормализация меша; добавлен небольшой порог минимального объёма hull.
+4. Камера больше не использует микроскопическую Area3D-сферу. Контроллер делает `intersect_point()` в фактической мировой позиции камеры и проверяет только зарегистрированные WaterBody.
+   Проверка не зависит от `area_entered`/`area_exited` сигналов маленького probe-объекта.
+5. Состояние погружения тела игрока вычисляется запросом `intersect_shape()` по реальной форме его CollisionShape3D. Сигнальный результат Area3D остаётся резервным вариантом.
 
-Запустить `level/level.tscn` и проверить Output:
+Важно: `WaterArea` здесь является trigger-volume для обнаружения воды, а не твёрдой стеной. Текущий этап выставляет `is_in_water` / `is_camera_underwater` и включает экранный эффект; плавание, плавучесть и сопротивление движению пока не реализованы.
+6. Оверлей создаётся автоматически, если его нет в сцене, размещается на CanvasLayer 127 и использует более заметную подводную цветокоррекцию.
+7. В Inspector у `WaterController` есть `debug_force_underwater`. Включить его временно, чтобы проверить экранный эффект независимо от коллизии. После проверки выключить.
 
-1. Должно появиться `[SWWaterController] Ready. Camera probe attached...`.
-2. При входе камерой в WaterBody должно появиться `[SWWaterController] Camera entered...` и включиться полноэкранный эффект.
-3. При выходе должно появиться `[SWWaterController] Camera exited water...` и эффект должен отключиться.
+## Что должно появиться в Output
 
-В Remote Scene Tree ожидается:
+При старте:
 
-`Player / WaterController / UnderwaterOverlay / ColorRect`
+`[SWWaterBody] Collision ready: N convex hulls ...`
 
-Камера должна содержать созданный рантаймом узел `CameraWaterProbe`.
+`[SWWaterBody] Initialized ... N convex volume hull(s) ...`
 
-Этот контроллер отвечает за обнаружение воды камерой и экранный underwater-эффект. Плавание, плавучесть, сопротивление и движение по воде здесь намеренно не реализованы.
+`[SWWaterController] Ready. Camera=...`
 
-Проверены структура архива, пути ресурсов и соответствие путей текущему `main`. Godot 4.8 runtime в среде подготовки недоступен, поэтому компиляция шейдера и фактическое поведение проверяются после импорта в проект.
+`[SWWaterController] WaterBody runtime(s) detected: 1.`
+
+При погружении камеры:
+
+`[SWWaterController] Camera entered 'WaterArea' ...`
+
+Если нет строки `Collision ready`, значит инициализация WaterBody не дошла до создания физических форм. Если выводит `Convex decomposition produced no StaticBody3D` или `zero usable shapes`, проблема в декомпозиции импортированного GLB. Если hulls созданы, но `Camera entered` не появляется, проверять нужно результат физического point-query и положение камеры относительно объёма.
+
+## Проверка
+
+1. Запустить главную сцену.
+2. Убедиться, что в Output есть `Collision ready` с числом hulls больше нуля, а затем `WaterBody runtime(s) detected: 1`.
+3. Временно включить `debug_force_underwater` в узле `Player/WaterController`. Экран должен сразу получить подводную цветокоррекцию. Затем выключить.
+4. Пройти камерой сквозь поверхность воды. Должны появиться сообщения `Camera entered` и `Camera exited`, а экранный эффект должен включаться/выключаться без задержки сглаживания.
+5. Проверить вход персонажа в объём: `CharacterController.is_in_water` должен меняться при пересечении воды капсулой персонажа.
+
+## Ограничение проверки
+
+Файлы сверены со структурой текущего `main` и API Godot 4.8. В этой среде нет установленного исполняемого Godot, поэтому запуск сцены, компиляция шейдеров и физическое runtime-тестирование здесь не выполнялись. Это не следует считать подтверждением работы на вашей сцене до проверки Output и поведения в редакторе.

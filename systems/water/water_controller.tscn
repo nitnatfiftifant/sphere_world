@@ -7,7 +7,7 @@
 script = ExtResource("1_script")
 
 [node name="UnderwaterOverlay" type="CanvasLayer" parent="."]
-layer = 20
+layer = 127
 
 [node name="ColorRect" type="ColorRect" parent="UnderwaterOverlay"]
 material = ExtResource("2_underwater_material")
