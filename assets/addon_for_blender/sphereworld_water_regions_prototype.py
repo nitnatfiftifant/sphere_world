@@ -1,14 +1,14 @@
 bl_info = {
     "name": "SphereWorld Water Regions Prototype",
     "author": "SphereWorld",
-    "version": (0, 1, 0),
+    "version": (0, 1, 2),
     "blender": (4, 5, 0),
     "location": "View3D > Sidebar > SW Water",
     "description": "Paint face-based planet water regions and probe radial intersections",
     "category": "3D View",
 }
 
-"""SphereWorld Water Regions Prototype 0.1.0
+"""SphereWorld Water Regions Prototype 0.1.2
 
 This is an isolated prototype. It does NOT modify the existing SphereWorld or
 SphereWorld Water add-ons.
@@ -88,44 +88,99 @@ def _iter_collection_objects(collection, visited=None):
         yield from _iter_collection_objects(child, visited)
 
 
+def _iter_root_collections(root):
+    """Yield the complete collection tree owned by a SphereWorld root."""
+    stack = list(getattr(root, "users_collection", ()))
+    visited = set()
+    while stack:
+        collection = stack.pop()
+        if collection is None or collection.name_full in visited:
+            continue
+        visited.add(collection.name_full)
+        yield collection
+        stack.extend(list(collection.children))
+
+
+def _objects_in_root_collections(root):
+    result = {}
+    for collection in _iter_root_collections(root):
+        for obj in collection.objects:
+            result[obj.name_full] = obj
+    return list(result.values())
+
+
 def _find_world_root(context):
+    """Mirror the main add-on's root lookup, including nested collections."""
     active = getattr(context, "active_object", None)
     root = _ancestor_world_root(active)
     if root is not None:
         return root
 
-    for selected in getattr(context, "selected_objects", ()):
-        root = _ancestor_world_root(selected)
-        if root is not None:
-            return root
+    selected_roots = [
+        obj for obj in getattr(context, "selected_objects", ())
+        if _is_world_root(obj)
+    ]
+    if len(selected_roots) == 1:
+        return selected_roots[0]
 
-    roots = [obj for obj in context.scene.objects if _is_world_root(obj)]
-    if len(roots) == 1:
-        return roots[0]
-
+    scene = getattr(context, "scene", None)
+    roots = [obj for obj in scene.objects if _is_world_root(obj)] if scene else []
     if active is not None:
-        active_collections = {c.name_full for c in getattr(active, "users_collection", ())}
-        matches = []
-        for candidate in roots:
-            root_collections = {c.name_full for c in getattr(candidate, "users_collection", ())}
-            if active_collections.intersection(root_collections):
-                matches.append(candidate)
-        if len(matches) == 1:
-            return matches[0]
-    return None
+        # Prefer an exact root -> planet metadata match. This also handles a
+        # planet object whose parent link was removed but whose root metadata
+        # still points to it.
+        exact_matches = [
+            candidate for candidate in roots
+            if str(candidate.get(PLANET_NAME_KEY, "")) == active.name
+        ]
+        if len(exact_matches) == 1:
+            return exact_matches[0]
+
+        active_collections = {
+            collection.name_full
+            for collection in getattr(active, "users_collection", ())
+        }
+        collection_matches = []
+        if active_collections:
+            for candidate in roots:
+                root_collection_names = {
+                    collection.name_full
+                    for collection in _iter_root_collections(candidate)
+                }
+                if active_collections.intersection(root_collection_names):
+                    collection_matches.append(candidate)
+        if len(collection_matches) == 1:
+            return collection_matches[0]
+
+    return roots[0] if len(roots) == 1 else None
 
 
 def _find_planet_surface(root, context):
     if root is None:
         return None
 
-    expected_name = str(root.get(PLANET_NAME_KEY, ""))
+    expected_name = str(root.get(PLANET_NAME_KEY, "")).strip()
+    active = getattr(context, "active_object", None)
+
+    # The canonical reference stored by the main SphereWorld add-on wins.
     if expected_name:
         candidate = bpy.data.objects.get(expected_name)
         if candidate is not None and candidate.type == "MESH":
             return candidate
 
-    # Fallback for renamed/missing metadata: search the root hierarchy first.
+    # If the user selected the actual planet mesh, accept it when it is marked
+    # as a planet or its parent/collection resolves to this root.
+    if active is not None and active.type == "MESH":
+        if active.get(PLANET_ROLE_KEY) == PLANET_ROLE_VALUE:
+            return active
+        if _ancestor_world_root(active) == root:
+            return active
+        if active.name == expected_name:
+            return active
+
+    # The official add-on parents the planet to the root, but also supports
+    # world objects linked through nested collections without parenting.
+    candidates = {}
     stack = list(root.children)
     visited = set()
     while stack:
@@ -134,26 +189,56 @@ def _find_planet_surface(root, context):
             continue
         visited.add(obj.name_full)
         if obj.type == "MESH" and obj.get(PLANET_ROLE_KEY) == PLANET_ROLE_VALUE:
-            return obj
+            candidates[obj.name_full] = obj
         stack.extend(obj.children)
 
-    # Then inspect objects linked into the same collection tree.
-    for collection in getattr(root, "users_collection", ()):
-        for obj in _iter_collection_objects(collection):
-            if obj.type == "MESH" and obj.get(PLANET_ROLE_KEY) == PLANET_ROLE_VALUE:
-                return obj
+    for obj in _objects_in_root_collections(root):
+        if obj.type == "MESH" and obj.get(PLANET_ROLE_KEY) == PLANET_ROLE_VALUE:
+            candidates[obj.name_full] = obj
+
+    if len(candidates) == 1:
+        return next(iter(candidates.values()))
+    if len(candidates) > 1:
+        names = ", ".join(sorted(candidates))
+        raise RuntimeError(
+            "Several meshes are marked as planet_surface: " + names
+            + ". Select the intended planet and use Connect Active Mesh."
+        )
     return None
 
 
 def _resolve_world_and_planet(context):
     root = _find_world_root(context)
     if root is None:
-        raise RuntimeError("SphereWorld Root not found. Select an object inside the SphereWorld hierarchy.")
+        scene_name = context.scene.name if context.scene else "<no scene>"
+        active = getattr(context, "active_object", None)
+        active_name = active.name if active else "<nothing selected>"
+        root_count = sum(1 for obj in context.scene.objects if _is_world_root(obj)) if context.scene else 0
+        raise RuntimeError(
+            f"SphereWorld Root not resolved in scene '{scene_name}'. Active object: '{active_name}'. "
+            f"Roots visible in this scene: {root_count}. Return to the original SphereWorld scene, "
+            "or select the SphereWorld Root together with the planet mesh."
+        )
+
     planet = _find_planet_surface(root, context)
     if planet is None:
-        raise RuntimeError("Planet surface mesh not found via swp_surface_mesh_name / planet_surface role.")
+        raise RuntimeError(
+            f"SphereWorld Root '{root.name}' was found, but it has no resolvable planet mesh. "
+            f"Root property '{PLANET_NAME_KEY}' = '{root.get(PLANET_NAME_KEY, '')}'. "
+            "Select the intended planet mesh as the active object and press 'Connect Active Mesh as Planet'."
+        )
+
     if planet.name not in context.view_layer.objects:
-        raise RuntimeError("The referenced planet mesh is not available in the active view layer.")
+        raise RuntimeError(
+            f"Planet mesh '{planet.name}' is not available in the active View Layer. "
+            "You may be in the old linked Water Authoring scene. Switch to the original SphereWorld scene; "
+            "linked collection instances are reference-only and cannot be painted."
+        )
+    if planet.library is not None or planet.data.library is not None:
+        raise RuntimeError(
+            f"Planet mesh '{planet.name}' is linked from another .blend and is not directly editable. "
+            "Use the local editable SphereWorld source scene."
+        )
     return root, planet
 
 
@@ -498,6 +583,76 @@ def _build_region_probe_report(context, root, planet, region_id):
 # -----------------------------------------------------------------------------
 
 
+class SWWR_OT_ConnectActiveMesh(bpy.types.Operator):
+    bl_idname = "swwr.connect_active_mesh"
+    bl_label = "Connect Active Mesh as Planet"
+    bl_description = "Store the active editable mesh as this SphereWorld root's planet surface"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        obj = getattr(context, "active_object", None)
+        return (
+            context.mode == "OBJECT"
+            and obj is not None
+            and obj.type == "MESH"
+            and _find_world_root(context) is not None
+        )
+
+    def execute(self, context):
+        try:
+            root = _find_world_root(context)
+            planet = context.active_object
+            if root is None:
+                raise RuntimeError("Select the SphereWorld Root and the intended planet mesh; make the planet active.")
+            if planet is None or planet.type != "MESH":
+                raise RuntimeError("The active object must be the editable planet mesh.")
+            if planet.library is not None or planet.data.library is not None:
+                raise RuntimeError("The active mesh is linked and cannot be edited. Use the source SphereWorld scene.")
+            if planet.name not in context.view_layer.objects:
+                raise RuntimeError("The active mesh is not available in this View Layer.")
+
+            previous_name = str(root.get(PLANET_NAME_KEY, ""))
+            root[PLANET_NAME_KEY] = planet.name
+            planet[PLANET_ROLE_KEY] = PLANET_ROLE_VALUE
+            # ID properties may only be initialized from an operator, never from Panel.draw().
+            _ensure_root_settings(root)
+            # Keep the canonical SphereWorld membership marker when it already
+            # exists; this operator does not otherwise rewrite world metadata.
+            if previous_name and previous_name != planet.name:
+                self.report({"WARNING"}, f"Planet reference changed: '{previous_name}' -> '{planet.name}'.")
+            else:
+                self.report({"INFO"}, f"Connected '{planet.name}' to SphereWorld Root '{root.name}'.")
+            return {"FINISHED"}
+        except Exception as exc:
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+
+
+class SWWR_OT_InitializeSettings(bpy.types.Operator):
+    bl_idname = "swwr.initialize_settings"
+    bl_label = "Initialize Water Region Settings"
+    bl_description = "Create the Water Region settings on the SphereWorld Root"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        return _find_world_root(context) is not None and context.mode == "OBJECT"
+
+    def execute(self, context):
+        root = _find_world_root(context)
+        if root is None:
+            self.report({"ERROR"}, "SphereWorld Root not found.")
+            return {"CANCELLED"}
+        try:
+            _ensure_root_settings(root)
+        except Exception as exc:
+            self.report({"ERROR"}, f"Could not initialize Water Region settings: {type(exc).__name__}: {exc}")
+            return {"CANCELLED"}
+        self.report({"INFO"}, f"Water Region settings initialized on '{root.name}'.")
+        return {"FINISHED"}
+
+
 class SWWR_OT_AssignSelectedFaces(bpy.types.Operator):
     bl_idname = "swwr.assign_selected_faces"
     bl_label = "Assign Selected Faces to Region"
@@ -640,26 +795,64 @@ class SWWR_PT_WaterRegionsPanel(bpy.types.Panel):
 
     def draw(self, context):
         layout = self.layout
-        try:
-            root, planet = _resolve_world_and_planet(context)
-        except Exception as exc:
+        root = _find_world_root(context)
+        if root is None:
             box = layout.box()
-            box.label(text="SphereWorld planet not found", icon="INFO")
-            box.label(text=str(exc))
+            box.label(text="SphereWorld Root not resolved", icon="ERROR")
+            scene = context.scene
+            roots = [obj for obj in scene.objects if _is_world_root(obj)] if scene else []
+            box.label(text=f"Scene: {scene.name if scene else 'None'}")
+            box.label(text=f"SphereWorld Roots in scene: {len(roots)}")
+            active = context.active_object
+            box.label(text=f"Active: {active.name if active else 'None'}")
+            box.label(text="Use the original SphereWorld scene, not the old Water Authoring scene.")
+            box.label(text="Select a mesh inside the SphereWorld world hierarchy.")
             return
 
-        _ensure_root_settings(root)
-        region_id = int(root.get(ACTIVE_REGION_KEY, 1))
-        record = _find_region_record(root, region_id)
+        try:
+            planet = _find_planet_surface(root, context)
+        except Exception as exc:
+            planet = None
+            layout.label(text=str(exc), icon="ERROR")
 
-        info = layout.box()
-        info.label(text=f"World: {root.name}", icon="WORLD")
-        info.label(text=f"Planet: {planet.name}", icon="OUTLINER_OB_MESH")
+        header = layout.box()
+        header.label(text=f"World: {root.name}", icon="WORLD")
+        if planet is None:
+            header.label(text="Planet surface is not connected", icon="ERROR")
+            header.label(text=f"Stored reference: {root.get(PLANET_NAME_KEY, '<empty>')}")
+            header.label(text="Select the planet mesh as active; keep the root selected.")
+            header.operator("swwr.connect_active_mesh", text="Connect Active Mesh as Planet", icon="LINKED")
+            return
+
+        if planet.name not in context.view_layer.objects:
+            header.label(text=f"Planet '{planet.name}' is outside this View Layer", icon="ERROR")
+            header.label(text="Switch to the original editable SphereWorld scene.")
+            if context.active_object is not None and context.active_object.type == "MESH":
+                header.operator("swwr.connect_active_mesh", text="Connect Active Mesh as Planet", icon="LINKED")
+            return
+
+        header.label(text=f"Planet: {planet.name}", icon="OUTLINER_OB_MESH")
+        if context.active_object != planet and context.mode == "OBJECT":
+            header.operator("swwr.connect_active_mesh", text="Connect Active Mesh as Planet", icon="LINKED")
 
         settings = layout.box()
         settings.label(text="Region settings")
-        settings.prop(root, f'["{ACTIVE_REGION_KEY}"]', text="Active Region ID")
-        settings.prop(root, f'["{SAMPLE_COUNT_KEY}"]', text="Probe samples")
+        settings_initialized = ACTIVE_REGION_KEY in root and SAMPLE_COUNT_KEY in root
+        if not settings_initialized:
+            settings.label(text="Settings have not been initialized on this world yet.", icon="INFO")
+            settings.operator(
+                "swwr.initialize_settings",
+                text="Initialize Water Region Settings",
+                icon="PREFERENCES",
+            )
+            region_id = 1
+            record = _find_region_record(root, region_id)
+        else:
+            region_id = int(root.get(ACTIVE_REGION_KEY, 1))
+            settings.prop(root, f'["{ACTIVE_REGION_KEY}"]', text="Active Region ID")
+            settings.prop(root, f'["{SAMPLE_COUNT_KEY}"]', text="Probe samples")
+            record = _find_region_record(root, region_id)
+
         if record:
             settings.label(text=f"GUID: {str(record.get('guid', ''))[:16]}…")
             settings.label(text=f"Name: {record.get('name', f'Water Region {region_id}')}")
@@ -685,6 +878,8 @@ class SWWR_PT_WaterRegionsPanel(bpy.types.Panel):
 
 
 CLASSES = (
+    SWWR_OT_ConnectActiveMesh,
+    SWWR_OT_InitializeSettings,
     SWWR_OT_AssignSelectedFaces,
     SWWR_OT_ClearSelectedFaces,
     SWWR_OT_ProbeActiveRegion,
