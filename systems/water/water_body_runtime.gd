@@ -86,6 +86,7 @@ func _build_visible_surface_mesh(
 			source_mesh.surface_get_primitive_type(source_surface_index),
 			source_mesh.surface_get_arrays(source_surface_index),
 			[],
+			{},
 			source_mesh.surface_get_format(source_surface_index)
 		)
 		var selected_material: Material = visible_surface_material if visible_surface_material != null else material

@@ -15,5 +15,9 @@ export_credentials.cfg
 data_*/
 mono_crash.*.json
 
+# Python caches (Blender add-ons)
+__pycache__/
+*.py[cod]
+
 # Generated environment validation and bake reports
 environment/data/*_report.txt
