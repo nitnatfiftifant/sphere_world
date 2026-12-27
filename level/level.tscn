@@ -479,6 +479,7 @@ script = ExtResource("61_surf")
 planet = NodePath("..")
 
 [node name="PaniniPostProcess" type="CanvasLayer" parent="." unique_id=2082250466]
+visible = false
 follow_viewport_enabled = true
 
 [node name="PaniniScreen" type="ColorRect" parent="PaniniPostProcess" unique_id=2128559373]
@@ -492,6 +493,7 @@ mouse_filter = 2
 
 [node name="PSXPostProcess" type="CanvasLayer" parent="." unique_id=1602369433]
 layer = 3
+visible = false
 
 [node name="PSXScreen" type="ColorRect" parent="PSXPostProcess" unique_id=734090569]
 material = SubResource("ShaderMaterial_psx")

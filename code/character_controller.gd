@@ -21,7 +21,8 @@ const FootstepsCtrl := preload("res://player/footsteps_controller.gd")
 @export var footsteps: Node3D
 
 var current_surface: int = SurfaceSys.SurfaceType.GRASS
-# Retained for the FootstepsController API. Water gameplay is disabled for now.
+# True while this CharacterBody3D overlaps at least one registered WaterBody.
+# Water movement effects remain disabled; this is detection state only.
 var is_in_water: bool = false
 
 var _pitch_deg: float = 0.0
@@ -143,10 +144,10 @@ func _physics_process(delta: float) -> void:
 
 	var foot_pos := global_position - up * foot_offset
 	_update_surface_state(foot_pos, up)
+	_update_water_state()
 
 	# Water buoyancy, drag, swimming and radial submersion are intentionally
 	# disabled. The player always uses normal planetary gravity and jumping.
-	is_in_water = false
 	var vert_speed := up.dot(velocity)
 	vert_speed += -_get_gravity() * delta
 	if _jump_held and is_on_floor():
@@ -183,7 +184,7 @@ func _physics_process(delta: float) -> void:
 			up,
 			horiz_len,
 			is_on_floor(),
-			false,
+			is_in_water,
 			is_sprinting,
 			current_surface
 		)
@@ -194,11 +195,29 @@ func _physics_process(delta: float) -> void:
 	_curr_quat = global_transform.basis.get_rotation_quaternion()
 
 
-func _update_surface_state(foot_pos: Vector3, up: Vector3) -> void:
-	# Do not infer water from distance to the planet centre. Water gameplay
-	# has been suspended; surface classification still works for other types.
-	is_in_water = false
+func _update_water_state() -> void:
+	var was_in_water := is_in_water
+	var detected_in_water := false
 
+	# A player can overlap more than one body at once, so water state remains
+	# active until it has exited every registered WaterBody.
+	for water_body in get_tree().get_nodes_in_group("water_bodies"):
+		if not water_body.has_method("is_body_inside_water"):
+			continue
+		if bool(water_body.call("is_body_inside_water", self)):
+			detected_in_water = true
+			break
+
+	is_in_water = detected_in_water
+	if is_in_water != was_in_water:
+		if is_in_water:
+			print("[Player] Entered water.")
+		else:
+			print("[Player] Exited water.")
+
+
+func _update_surface_state(foot_pos: Vector3, up: Vector3) -> void:
+	# Water is handled by WaterBody volumes, never by distance to the planet centre.
 	if surface_system == null:
 		current_surface = SurfaceSys.SurfaceType.GRASS
 		return
@@ -214,8 +233,8 @@ func _update_surface_state(foot_pos: Vector3, up: Vector3) -> void:
 			hit.collider,
 			int(hit.get("face_index", -1))
 		)
-		# Keep the water category available for future systems, but it has no
-		# special effect on the player while water gameplay is suspended.
+		# Keep water out of terrain surface classification. The WaterBody volume
+		# is the only source of the player's in-water state.
 		current_surface = (
 			SurfaceSys.SurfaceType.GRASS
 			if detected_surface == SurfaceSys.SurfaceType.WATER
