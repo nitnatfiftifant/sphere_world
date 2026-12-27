@@ -48,140 +48,60 @@
 [ext_resource type="ArrayMesh" uid="uid://bdm1p4r1eg6g8" path="res://assets/trees/meshes/tree36.tres" id="46_0iqgd"]
 [ext_resource type="Script" uid="uid://b34twd5xqiqjj" path="res://environment/resources/sw_environment_species_library.gd" id="47_vojmq"]
 
-[sub_resource type="BoxShape3D" id="BoxShape3D_jn1ww"]
-size = Vector3(8.4, 7.5, 8.4)
-
-[sub_resource type="Resource" id="Resource_pojdj"]
-script = ExtResource("2_3y5vd")
-shape = SubResource("BoxShape3D_jn1ww")
-local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.75, 0)
-
 [sub_resource type="Resource" id="Resource_kmmg3"]
 script = ExtResource("1_itydi")
 species_id = 1
 key = &"Bush01"
 near_mesh = ExtResource("3_bpqfv")
-collision_profile = 2
-collision_parts = Array[ExtResource("2_3y5vd")]([SubResource("Resource_pojdj")])
 interaction_tags = PackedStringArray()
-
-[sub_resource type="BoxShape3D" id="BoxShape3D_anssi"]
-size = Vector3(12, 7.5, 12)
-
-[sub_resource type="Resource" id="Resource_aodhr"]
-script = ExtResource("2_3y5vd")
-shape = SubResource("BoxShape3D_anssi")
-local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.9073486e-06, 3.75, 0)
 
 [sub_resource type="Resource" id="Resource_gvyjr"]
 script = ExtResource("1_itydi")
 species_id = 2
 key = &"Bush02"
 near_mesh = ExtResource("4_ufhs5")
-collision_profile = 2
-collision_parts = Array[ExtResource("2_3y5vd")]([SubResource("Resource_aodhr")])
 interaction_tags = PackedStringArray()
-
-[sub_resource type="BoxShape3D" id="BoxShape3D_wgko5"]
-size = Vector3(7.2, 7.5, 7.2000003)
-
-[sub_resource type="Resource" id="Resource_36dhx"]
-script = ExtResource("2_3y5vd")
-shape = SubResource("BoxShape3D_wgko5")
-local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.75, 2.3841858e-07)
 
 [sub_resource type="Resource" id="Resource_kqt1k"]
 script = ExtResource("1_itydi")
 species_id = 3
 key = &"Bush03"
 near_mesh = ExtResource("5_s4835")
-collision_profile = 2
-collision_parts = Array[ExtResource("2_3y5vd")]([SubResource("Resource_36dhx")])
 interaction_tags = PackedStringArray()
-
-[sub_resource type="BoxShape3D" id="BoxShape3D_grsci"]
-size = Vector3(9, 7.5, 9)
-
-[sub_resource type="Resource" id="Resource_xvwc8"]
-script = ExtResource("2_3y5vd")
-shape = SubResource("BoxShape3D_grsci")
-local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.75, 0)
 
 [sub_resource type="Resource" id="Resource_a4lut"]
 script = ExtResource("1_itydi")
 species_id = 4
 key = &"Bush04"
 near_mesh = ExtResource("6_4fe4q")
-collision_profile = 2
-collision_parts = Array[ExtResource("2_3y5vd")]([SubResource("Resource_xvwc8")])
 interaction_tags = PackedStringArray()
-
-[sub_resource type="BoxShape3D" id="BoxShape3D_he1wf"]
-size = Vector3(9.6, 7.5, 9.6)
-
-[sub_resource type="Resource" id="Resource_el32c"]
-script = ExtResource("2_3y5vd")
-shape = SubResource("BoxShape3D_he1wf")
-local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.75, 0)
 
 [sub_resource type="Resource" id="Resource_s2jil"]
 script = ExtResource("1_itydi")
 species_id = 5
 key = &"Bush05"
 near_mesh = ExtResource("7_bo0d2")
-collision_profile = 2
-collision_parts = Array[ExtResource("2_3y5vd")]([SubResource("Resource_el32c")])
 interaction_tags = PackedStringArray()
-
-[sub_resource type="BoxShape3D" id="BoxShape3D_putg2"]
-size = Vector3(8.4, 7.5, 8.4)
-
-[sub_resource type="Resource" id="Resource_ld3hn"]
-script = ExtResource("2_3y5vd")
-shape = SubResource("BoxShape3D_putg2")
-local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.75, 0)
 
 [sub_resource type="Resource" id="Resource_h5j2w"]
 script = ExtResource("1_itydi")
 species_id = 6
 key = &"Bush06"
 near_mesh = ExtResource("8_1xr2i")
-collision_profile = 2
-collision_parts = Array[ExtResource("2_3y5vd")]([SubResource("Resource_ld3hn")])
 interaction_tags = PackedStringArray()
-
-[sub_resource type="BoxShape3D" id="BoxShape3D_mtiqt"]
-size = Vector3(10.92, 7.5, 10.92)
-
-[sub_resource type="Resource" id="Resource_ufvvm"]
-script = ExtResource("2_3y5vd")
-shape = SubResource("BoxShape3D_mtiqt")
-local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.75, 0)
 
 [sub_resource type="Resource" id="Resource_yujfo"]
 script = ExtResource("1_itydi")
 species_id = 7
 key = &"Bush07"
 near_mesh = ExtResource("9_hedsu")
-collision_profile = 2
-collision_parts = Array[ExtResource("2_3y5vd")]([SubResource("Resource_ufvvm")])
 interaction_tags = PackedStringArray()
-
-[sub_resource type="BoxShape3D" id="BoxShape3D_m41jt"]
-size = Vector3(8.736, 7.5, 8.736)
-
-[sub_resource type="Resource" id="Resource_lmps2"]
-script = ExtResource("2_3y5vd")
-shape = SubResource("BoxShape3D_m41jt")
-local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.75, 0)
 
 [sub_resource type="Resource" id="Resource_xbn34"]
 script = ExtResource("1_itydi")
 species_id = 8
 key = &"Bush08"
 near_mesh = ExtResource("10_hrq7r")
-collision_profile = 2
-collision_parts = Array[ExtResource("2_3y5vd")]([SubResource("Resource_lmps2")])
 interaction_tags = PackedStringArray()
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_0yfgi"]
