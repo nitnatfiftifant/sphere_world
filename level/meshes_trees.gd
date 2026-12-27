@@ -59,23 +59,7 @@ const PLAYER_UPDATE_DISTANCE_SQ := 4.0
 @export var _generate: bool = false : set = _on_generate
 @export var _clear: bool = false : set = _on_clear
 
-# Old serialized values are retained as hidden storage so the current level.tscn
 # opens without invalid-property warnings. They are intentionally not used.
-@export_storage var mask_texture: Texture2D
-@export_storage var masks_01_texture: Texture2D
-@export_storage var masks_02_texture: Texture2D
-@export_storage var allowed_surface_ids: PackedInt32Array = PackedInt32Array()
-@export_storage var surface_ids_by_mesh: Dictionary = {}
-@export_storage var use_legacy_uv_filters: bool = false
-@export_storage var exclude_roads: bool = false
-@export_storage var road_threshold: float = 0.25
-@export_storage var exclude_deep_snow: bool = false
-@export_storage var mask_threshold: float = 0.15
-@export_storage var mask_flip_x: bool = false
-@export_storage var mask_flip_y: bool = true
-@export_storage var mask_debug: bool = false
-@export_storage var density: float = 0.001
-@export_storage var align_to_center: bool = false
 
 var _generated_node: Node3D
 var _runtime_collisions_root: Node3D
@@ -85,7 +69,6 @@ var _collision_shapes: Array[CollisionShape3D] = []
 var _last_player_pos := Vector3(1e9, 1e9, 1e9)
 var _grid_ready := false
 var _grid_task_id := -1
-
 
 func _ready() -> void:
 	if Engine.is_editor_hint():
@@ -102,12 +85,10 @@ func _ready() -> void:
 		_init_collision_pool()
 		_grid_task_id = WorkerThreadPool.add_task(_build_tree_grid_worker.bind(tree_sources))
 
-
 func _exit_tree() -> void:
 	if _grid_task_id != -1:
 		WorkerThreadPool.wait_for_task_completion(_grid_task_id)
 		_grid_task_id = -1
-
 
 func _physics_process(_delta: float) -> void:
 	if Engine.is_editor_hint() or not enable_tree_collisions or not _grid_ready:
@@ -122,7 +103,6 @@ func _physics_process(_delta: float) -> void:
 	_last_player_pos = player_position
 	_update_collision_pool(player_position)
 
-
 # -----------------------------------------------------------------------------
 # EDITOR ACTIONS / SCENE MIGRATION
 # -----------------------------------------------------------------------------
@@ -132,24 +112,20 @@ func _on_cleanup_scene(value: bool) -> void:
 		_cleanup_legacy_scene()
 		call_deferred("set", "_cleanup_scene", false)
 
-
 func _on_validate_scatter(value: bool) -> void:
 	if value and Engine.is_editor_hint():
 		_validate_scatter_data()
 		call_deferred("set", "_validate_scatter", false)
-
 
 func _on_generate(value: bool) -> void:
 	if value and Engine.is_editor_hint():
 		_generate_scatter()
 		call_deferred("set", "_generate", false)
 
-
 func _on_clear(value: bool) -> void:
 	if value and Engine.is_editor_hint():
 		_clear_generated()
 		call_deferred("set", "_clear", false)
-
 
 func _cleanup_legacy_scene() -> void:
 	var edited_root := get_tree().edited_scene_root
@@ -213,19 +189,8 @@ func _cleanup_legacy_scene() -> void:
 	if target_mesh_root == null:
 		push_warning("[Scatter] Palette was migrated, but the world root could not be linked automatically. Assign target_mesh_root to the imported Untitled scene.")
 
-	# Clear serialized links to the old UV-mask system.
-	mask_texture = null
-	masks_01_texture = null
-	masks_02_texture = null
-	allowed_surface_ids.clear()
-	surface_ids_by_mesh.clear()
-	use_legacy_uv_filters = false
-	exclude_roads = false
-	exclude_deep_snow = false
-
 	print("[Scatter] Scene cleanup complete: %d palette models moved to Palette; generated MMI nodes are under Generated." % palette_mesh_count)
 	print("[Scatter] Save level.tscn (Ctrl+S) to keep the cleaned hierarchy.")
-
 
 func _count_palette_meshes(root: Node) -> int:
 	var count := 0
@@ -234,7 +199,6 @@ func _count_palette_meshes(root: Node) -> int:
 			count += 1
 	return count
 
-
 func _get_edited_scene_owner() -> Node:
 	if not Engine.is_editor_hint():
 		return null
@@ -242,7 +206,6 @@ func _get_edited_scene_owner() -> Node:
 	if edited_root != null and (edited_root == self or edited_root.is_ancestor_of(self)):
 		return edited_root
 	return null
-
 
 func _ensure_scene_nodes() -> bool:
 	var edited_root := _get_edited_scene_owner()
@@ -262,7 +225,6 @@ func _ensure_scene_nodes() -> bool:
 	palette_node = palette
 	_generated_node = generated
 	return true
-
 
 # -----------------------------------------------------------------------------
 # TARGET GEOMETRY / PALETTE
@@ -293,7 +255,6 @@ func _resolve_world_root() -> Node3D:
 			return candidate
 	return null
 
-
 func _resolve_target_meshes() -> Array[MeshInstance3D]:
 	var result: Array[MeshInstance3D] = []
 	if target_mesh != null:
@@ -308,7 +269,6 @@ func _resolve_target_meshes() -> Array[MeshInstance3D]:
 
 	_collect_mesh_instances(root, root, result)
 	return result
-
 
 func _collect_mesh_instances(root: Node, stop_at: Node, output: Array[MeshInstance3D]) -> void:
 	if root is MeshInstance3D:
@@ -325,7 +285,6 @@ func _collect_mesh_instances(root: Node, stop_at: Node, output: Array[MeshInstan
 		if not output.has(mesh_instance):
 			output.append(mesh_instance)
 
-
 func _is_collision_mesh(mesh_instance: MeshInstance3D, stop_at: Node = null) -> bool:
 	var current: Node = mesh_instance
 	while current != null and current != stop_at:
@@ -333,7 +292,6 @@ func _is_collision_mesh(mesh_instance: MeshInstance3D, stop_at: Node = null) -> 
 			return true
 		current = current.get_parent()
 	return false
-
 
 func _collect_palette_models() -> Array[Dictionary]:
 	var models: Array[Dictionary] = []
@@ -355,7 +313,6 @@ func _collect_palette_models() -> Array[Dictionary]:
 		})
 	return models
 
-
 func _get_allowed_tags_for_mesh(mesh_name: String) -> PackedInt32Array:
 	var rule: Variant = scatter_tags_by_mesh.get(mesh_name, null)
 	if rule is PackedInt32Array:
@@ -370,7 +327,6 @@ func _get_allowed_tags_for_mesh(mesh_name: String) -> PackedInt32Array:
 				converted.append(int(value))
 			return converted
 	return allowed_scatter_tags
-
 
 # -----------------------------------------------------------------------------
 # SCATTER DATA VALIDATION
@@ -393,7 +349,6 @@ func _mesh_surface_has_scatter_payload(mesh: Mesh, surface_index: int) -> bool:
 	var custom0: PackedFloat32Array = custom_value
 	return not vertices.is_empty() and custom0.size() == vertices.size() * SCATTER_WORD_COUNT
 
-
 func _read_triangle_words(custom0: PackedFloat32Array, i0: int, i1: int, i2: int) -> PackedInt32Array:
 	var words := PackedInt32Array()
 	words.resize(SCATTER_WORD_COUNT)
@@ -405,7 +360,6 @@ func _read_triangle_words(custom0: PackedFloat32Array, i0: int, i1: int, i2: int
 		) / 3.0
 		words[word_index] = clampi(roundi(average * SCATTER_FLOAT_SCALE), 0, 65535)
 	return words
-
 
 func _mask_matches(words: PackedInt32Array, allowed_tags: PackedInt32Array) -> bool:
 	if allowed_tags.is_empty():
@@ -422,7 +376,6 @@ func _mask_matches(words: PackedInt32Array, allowed_tags: PackedInt32Array) -> b
 		if (words[word_index] & (1 << bit_index)) != 0:
 			return true
 	return false
-
 
 func _validate_scatter_data() -> void:
 	var mesh_instances := _resolve_target_meshes()
@@ -484,7 +437,6 @@ func _validate_scatter_data() -> void:
 	else:
 		print("[Scatter] Validation complete.")
 
-
 func _get_surface_indices(arrays: Array, vertex_count: int) -> PackedInt32Array:
 	var index_value: Variant = arrays[Mesh.ARRAY_INDEX]
 	if index_value is PackedInt32Array:
@@ -498,10 +450,8 @@ func _get_surface_indices(arrays: Array, vertex_count: int) -> PackedInt32Array:
 		indices[i] = i
 	return indices
 
-
 func _valid_triangle_indices(i0: int, i1: int, i2: int, vertex_count: int) -> bool:
 	return i0 >= 0 and i1 >= 0 and i2 >= 0 and i0 < vertex_count and i1 < vertex_count and i2 < vertex_count
-
 
 # -----------------------------------------------------------------------------
 # GENERATION
@@ -675,7 +625,6 @@ func _generate_scatter() -> void:
 	print("[Scatter] Source triangles: %d | eligible triangles: %d | eligible area: %.1f m²." % [source_triangle_count, triangles.size(), eligible_area])
 	print("[Scatter] Placed %d/%d instances in %d MultiMesh node(s), attempts: %d." % [placed_count, target_count, created_mmi_count, attempts])
 
-
 func _find_area_index(cumulative_areas: PackedFloat64Array, value: float) -> int:
 	var low := 0
 	var high := cumulative_areas.size() - 1
@@ -686,7 +635,6 @@ func _find_area_index(cumulative_areas: PackedFloat64Array, value: float) -> int
 		else:
 			high = middle
 	return low
-
 
 func _is_too_close(point: Vector3, grid: Dictionary, cell_size: float, spacing_sq: float) -> bool:
 	var cell := _position_to_cell(point, cell_size)
@@ -702,7 +650,6 @@ func _is_too_close(point: Vector3, grid: Dictionary, cell_size: float, spacing_s
 						return true
 	return false
 
-
 func _add_spacing_point(point: Vector3, grid: Dictionary, cell_size: float) -> void:
 	var cell := _position_to_cell(point, cell_size)
 	if not grid.has(cell):
@@ -710,10 +657,8 @@ func _add_spacing_point(point: Vector3, grid: Dictionary, cell_size: float) -> v
 	var cell_points: Array = grid[cell]
 	cell_points.append(point)
 
-
 func _position_to_cell(point: Vector3, cell_size: float) -> Vector3i:
 	return Vector3i(floori(point.x / cell_size), floori(point.y / cell_size), floori(point.z / cell_size))
-
 
 func _build_multimesh(mesh: Mesh, positions: PackedVector3Array, normals: PackedVector3Array, rng: RandomNumberGenerator) -> MultiMesh:
 	var multimesh := MultiMesh.new()
@@ -760,7 +705,6 @@ func _build_multimesh(mesh: Mesh, positions: PackedVector3Array, normals: Packed
 	multimesh.buffer = buffer
 	return multimesh
 
-
 func _clear_generated() -> void:
 	if not Engine.is_editor_hint():
 		return
@@ -773,7 +717,6 @@ func _clear_generated() -> void:
 		_generated_node.remove_child(child)
 		child.free()
 	print("[Scatter] Generated MultiMesh instances cleared.")
-
 
 # -----------------------------------------------------------------------------
 # RUNTIME VEGETATION SETUP / COLLISIONS
@@ -809,14 +752,12 @@ func _collect_tree_sources_and_setup_visibility() -> Array[Dictionary]:
 			})
 	return sources
 
-
 func _infer_mesh_name(mesh: Mesh) -> String:
 	if mesh == null:
 		return ""
 	if not mesh.resource_name.is_empty():
 		return mesh.resource_name
 	return mesh.resource_path.get_file().get_basename()
-
 
 func _apply_psx_tree_material(mmi: MultiMeshInstance3D, mesh: Mesh) -> void:
 	if mesh.get_surface_count() == 0:
@@ -830,7 +771,6 @@ func _apply_psx_tree_material(mmi: MultiMeshInstance3D, mesh: Mesh) -> void:
 		alpha_scissor = base.alpha_scissor_threshold
 	if albedo_texture == null:
 		return
-
 
 func _init_collision_pool() -> void:
 	_runtime_collisions_root = Node3D.new()
@@ -855,7 +795,6 @@ func _init_collision_pool() -> void:
 		_runtime_collisions_root.add_child(body)
 		_collision_pool.append(body)
 		_collision_shapes.append(shape)
-
 
 func _build_tree_grid_worker(sources: Array[Dictionary]) -> void:
 	var grid: Dictionary = {}
@@ -894,12 +833,10 @@ func _build_tree_grid_worker(sources: Array[Dictionary]) -> void:
 
 	call_deferred("_on_tree_grid_ready", grid)
 
-
 func _on_tree_grid_ready(grid: Dictionary) -> void:
 	_tree_grid = grid
 	_grid_ready = true
 	_last_player_pos = Vector3(1e9, 1e9, 1e9)
-
 
 func _update_collision_pool(player_position: Vector3) -> void:
 	var center_cell := _position_to_cell(player_position, GRID_CELL_SIZE)

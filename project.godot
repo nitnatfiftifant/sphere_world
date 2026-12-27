@@ -12,6 +12,7 @@ config_version=5
 
 config/name="SphereWorld"
 config/tags=PackedStringArray("big", "rpg", "хобби_проект")
+run/main_scene="uid://c3pjj18fkivjj"
 config/features=PackedStringArray("4.8", "Forward Plus")
 config/icon="res://icon.svg"
 

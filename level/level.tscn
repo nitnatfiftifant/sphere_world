@@ -1,15 +1,12 @@
 [gd_scene format=4 uid="uid://c3pjj18fkivjj"]
 
-[ext_resource type="PackedScene" uid="uid://cp3ax1bhg7h66" path="res://player/player.tscn" id="1_7lnir"]
 [ext_resource type="Script" uid="uid://dwdx1p6gvch2p" path="res://level/level.gd" id="1_mj7mg"]
 [ext_resource type="Shader" uid="uid://b140ab0kdn48b" path="res://assets/panini/panini_projection.gdshader" id="3_yy0t1"]
-[ext_resource type="PackedScene" uid="uid://durg3whofh8rv" path="res://objects/house.tscn" id="4_vkbyq"]
 [ext_resource type="Script" uid="uid://cqo17t5atpitv" path="res://gravity/gravity_pint_helper.gd" id="5_ktfr2"]
 [ext_resource type="Script" uid="uid://qj6msnrgdgyu" path="res://level/sun_pivot.gd" id="6_44x8d"]
 [ext_resource type="ArrayMesh" uid="uid://cyjhib4iq61c8" path="res://assets/trees/meshes/bush02.tres" id="7_3xl46"]
 [ext_resource type="ArrayMesh" uid="uid://ro1unu8am0hw" path="res://assets/trees/meshes/bush03.tres" id="8_5xilp"]
 [ext_resource type="ArrayMesh" uid="uid://cdgm002uuy47t" path="res://assets/trees/meshes/bush04.tres" id="9_idjqq"]
-[ext_resource type="PackedScene" path="res://assets/trees/scatter_palette.tscn" id="10_5w0cv"]
 [ext_resource type="ArrayMesh" uid="uid://cj743in8h8gc2" path="res://assets/trees/meshes/bush05.tres" id="10_wsbnc"]
 [ext_resource type="ArrayMesh" uid="uid://ci2mmen2jf6sb" path="res://assets/trees/meshes/bush06.tres" id="11_jexi8"]
 [ext_resource type="ArrayMesh" uid="uid://paxtkncfsiet" path="res://assets/trees/meshes/bush07.tres" id="12_53vbi"]
@@ -52,14 +49,9 @@
 [ext_resource type="ArrayMesh" uid="uid://dx387h60r0rel" path="res://assets/trees/meshes/tree34.tres" id="47_n4cnd"]
 [ext_resource type="ArrayMesh" uid="uid://cln35bffrewb1" path="res://assets/trees/meshes/tree35.tres" id="48_hjb8o"]
 [ext_resource type="ArrayMesh" uid="uid://bdm1p4r1eg6g8" path="res://assets/trees/meshes/tree36.tres" id="49_st2k2"]
-[ext_resource type="PackedScene" uid="uid://dy7q2myrbg0mq" path="res://assets/pyramide/build_test-col.glb" id="54_53vbi"]
-[ext_resource type="PackedScene" uid="uid://bkfruepek45qs" path="res://assets/pyramide/pyramide_col.glb" id="55_xr58e"]
 [ext_resource type="Shader" uid="uid://cw1e0qw4pjrfs" path="res://assets/shaders/ps_post_shader.gdshader" id="56_psxsh"]
 [ext_resource type="Shader" uid="uid://dm2521mp3bh48" path="res://assets/shaders/sun_singularity.gdshader" id="60_sun"]
 [ext_resource type="Script" uid="uid://cuyj5h343baof" path="res://systems/surface_system.gd" id="61_surf"]
-[ext_resource type="PackedScene" uid="uid://cuohlt4ayblis" path="res://assets/sphere_terrain/Untitled.glb" id="105_yy0t1"]
-[ext_resource type="PackedScene" uid="uid://bd75fcnlk8e5a" path="res://items/collectables/collectible.tscn" id="106_fj27p"]
-
 [sub_resource type="Environment" id="Environment_world"]
 background_mode = 1
 ambient_light_source = 1
@@ -84,87 +76,6 @@ shader = ExtResource("3_yy0t1")
 shader_parameter/panini_amount = 0.3310000157225
 shader_parameter/zoom_compensation = 1.5
 
-[sub_resource type="Shader" id="Shader_mgtwu"]
-code = "shader_type canvas_item;
-
-uniform sampler2D SCREEN_TEXTURE : hint_screen_texture, filter_nearest;
-
-uniform float submerge_amount : hint_range(0.0, 1.0, 0.01) = 0.0;
-uniform vec3 tint_color : source_color = vec3(0.08, 0.38, 0.45);
-uniform float tint_strength : hint_range(0.0, 1.0, 0.05) = 0.6;
-uniform float wave_amplitude : hint_range(0.0, 0.03, 0.001) = 0.009;
-uniform float wave_frequency : hint_range(2.0, 40.0, 1.0) = 14.0;
-uniform float wave_speed : hint_range(0.0, 5.0, 0.1) = 1.6;
-uniform float psx_fps_snap : hint_range(0.0, 30.0, 1.0) = 12.0;
-uniform float caustic_strength : hint_range(0.0, 0.5, 0.02) = 0.16;
-uniform float vignette_strength : hint_range(0.0, 1.0, 0.05) = 0.65;
-
-void fragment() {
-	float s = clamp(submerge_amount, 0.0, 1.0);
-	if (s <= 0.001) {
-		COLOR = texture(SCREEN_TEXTURE, SCREEN_UV);
-	} else {
-		float t = TIME * wave_speed;
-		if (psx_fps_snap > 0.5) {
-			t = floor(t * psx_fps_snap) / psx_fps_snap;
-		}
-
-		// Плавное нарастание волнового искажения с глубиной погружения
-		float amp = wave_amplitude * s;
-		vec2 uv = SCREEN_UV;
-		uv.x += sin(uv.y * wave_frequency + t * 2.1) * amp;
-		uv.y += cos(uv.x * wave_frequency * 0.8 + t * 1.7) * (amp * 0.6);
-		uv = clamp(uv, vec2(0.001), vec2(0.999));
-
-		vec3 raw_col = texture(SCREEN_TEXTURE, SCREEN_UV).rgb;
-		vec3 col = texture(SCREEN_TEXTURE, uv).rgb;
-
-		// Подводная глубина и тинт
-		vec3 tinted = mix(col, col * tint_color * 1.6 + tint_color * 0.22, tint_strength * s);
-
-		// Пиксельные каустики сверху
-		vec2 c_uv = floor(uv * vec2(64.0, 36.0)) / vec2(64.0, 36.0);
-		float c_wave = sin(c_uv.x * 18.0 + t * 1.5) * cos(c_uv.y * 14.0 - t * 1.2);
-		float caustic = step(0.65, c_wave) * (1.0 - uv.y) * caustic_strength * s;
-		tinted += vec3(0.35, 0.85, 0.90) * caustic;
-
-		// Глубокая подводная виньетка
-		float dist = distance(SCREEN_UV, vec2(0.5));
-		float vig = 1.0 - (vignette_strength * s) * smoothstep(0.35, 0.95, dist);
-		tinted *= clamp(vig, 0.0, 1.0);
-
-		COLOR = vec4(mix(raw_col, tinted, s), 1.0);
-	}
-}
-"
-
-[sub_resource type="ShaderMaterial" id="ShaderMaterial_underwater"]
-shader = SubResource("Shader_mgtwu")
-shader_parameter/submerge_amount = 0.0
-shader_parameter/tint_color = Color(0.08, 0.38, 0.45, 1)
-shader_parameter/tint_strength = 0.55
-shader_parameter/wave_amplitude = 0.008
-shader_parameter/wave_frequency = 14.0
-shader_parameter/wave_speed = 1.6
-shader_parameter/psx_fps_snap = 12.0
-shader_parameter/caustic_strength = 0.14
-shader_parameter/vignette_strength = 0.65
-
-[sub_resource type="GDScript" id="GDScript_6vmcb"]
-script/source = "extends ColorRect
-
-## Temporarily disabled. Water is no longer inferred from a fixed planetary radius.
-## Keep the scene node and shader resources for a future geometry-driven water system.
-
-@export var planet: Node3D
-
-
-func _ready() -> void:
-	visible = false
-	set_process(false)
-	set_physics_process(false)
-"
-
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_psx"]
 shader = ExtResource("56_psxsh")
 shader_parameter/resolution_y = 240
@@ -177,133 +88,6 @@ shader_parameter/vignette_radius = 1.10000001639131
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_oul6g"]
 radius = 0.15
 height = 0.8
-
-[sub_resource type="Shader" id="Shader_8kjaj"]
-code = "shader_type spatial;
-render_mode blend_mix, depth_draw_opaque, cull_back;
-
-uniform vec3 shallow_color : source_color = vec3(0.08, 0.42, 0.48);
-uniform vec3 deep_color : source_color = vec3(0.02, 0.14, 0.24);
-uniform vec3 foam_color : source_color = vec3(0.75, 0.85, 0.88);
-
-uniform float alpha_shallow : hint_range(0.0, 1.0, 0.05) = 0.55;
-uniform float alpha_deep : hint_range(0.0, 1.0, 0.05) = 0.92;
-uniform float roughness : hint_range(0.0, 1.0, 0.05) = 0.25;
-
-uniform sampler2D water_noise_1 : filter_nearest, repeat_enable;
-uniform sampler2D water_noise_2 : filter_nearest, repeat_enable;
-uniform sampler2D foam_texture : source_color, filter_nearest, repeat_enable;
-uniform bool use_foam_texture = false;
-
-uniform sampler2D depth_tex : hint_depth_texture, repeat_disable, filter_nearest;
-
-uniform float uv_scale : hint_range(1.0, 512.0, 1.0) = 160.0;
-uniform float pixel_density : hint_range(8.0, 128.0, 4.0) = 32.0;
-uniform float time_scale : hint_range(0.0, 5.0, 0.05) = 0.35;
-uniform float psx_fps_snap : hint_range(0.0, 30.0, 1.0) = 10.0;
-
-uniform float depth_distance : hint_range(0.1, 20.0, 0.1) = 4.0;
-uniform float foam_width : hint_range(0.05, 5.0, 0.05) = 0.85;
-uniform float foam_intensity : hint_range(0.0, 1.0, 0.05) = 0.8;
-uniform float shore_fade_distance : hint_range(0.05, 5.0, 0.05) = 0.6;
-uniform float color_bands : hint_range(2.0, 16.0, 1.0) = 6.0;
-
-vec2 snap_uv(vec2 uv, float density) {
-	return floor(uv * density) / density;
-}
-
-void fragment() {
-	float t = TIME * time_scale;
-	if (psx_fps_snap > 0.5) {
-		t = floor(t * psx_fps_snap) / psx_fps_snap;
-	}
-
-	vec2 base_uv = UV * uv_scale;
-	vec2 uv1 = snap_uv(base_uv + vec2(t * 0.18, t * 0.11), pixel_density);
-	vec2 uv2 = snap_uv(base_uv * 1.35 + vec2(-t * 0.14, t * 0.16), pixel_density);
-
-	float n1 = texture(water_noise_1, uv1).r;
-	float n2 = texture(water_noise_2, uv2).r;
-	float wave = (n1 + n2) * 0.5;
-
-	// Глубина под поверхностью воды
-	float depth_r = textureLod(depth_tex, SCREEN_UV, 0.0).r;
-	vec4 world_pos = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, depth_r, 1.0);
-	world_pos.xyz /= world_pos.w;
-	float depth_diff = max(0.0, VERTEX.z - world_pos.z);
-
-	float depth_factor = clamp(depth_diff / max(depth_distance, 0.01), 0.0, 1.0);
-	// Полосатый PSX-переход глубины + рябь
-	float banded_depth = floor((depth_factor + (wave - 0.5) * 0.18) * color_bands) / color_bands;
-	banded_depth = clamp(banded_depth, 0.0, 1.0);
-
-	vec3 water_col = mix(shallow_color, deep_color, banded_depth);
-	// Лёгкие пиксельные блики/рябь на поверхности
-	float ripple_highlight = step(0.68, wave);
-	water_col += vec3(0.06, 0.09, 0.10) * ripple_highlight;
-
-	// Береговая пена (foam)
-	float foam_zone = 1.0 - smoothstep(0.0, foam_width, depth_diff);
-	float foam_noise = use_foam_texture ? texture(foam_texture, uv1).r : n1;
-	float foam_edge = step(0.45, foam_noise + foam_zone * 0.65) * foam_zone;
-	water_col = mix(water_col, foam_color, foam_edge * foam_intensity);
-
-	float shore_alpha = smoothstep(0.0, shore_fade_distance, depth_diff);
-	float base_alpha = mix(alpha_shallow, alpha_deep, depth_factor);
-	float final_alpha = clamp(mix(base_alpha, 0.95, foam_edge * foam_intensity) * shore_alpha, 0.0, 1.0);
-
-	ALBEDO = water_col;
-	ROUGHNESS = roughness;
-	SPECULAR = 0.25;
-	ALPHA = final_alpha;
-}
-"
-
-[sub_resource type="Gradient" id="Gradient_gii56"]
-
-[sub_resource type="FastNoiseLite" id="FastNoiseLite_mgtwu"]
-frequency = 0.05
-
-[sub_resource type="NoiseTexture2D" id="NoiseTexture2D_6vmcb"]
-noise = SubResource("FastNoiseLite_mgtwu")
-color_ramp = SubResource("Gradient_gii56")
-
-[sub_resource type="Gradient" id="Gradient_8kjaj"]
-
-[sub_resource type="FastNoiseLite" id="FastNoiseLite_5w0cv"]
-frequency = 0.1
-
-[sub_resource type="NoiseTexture2D" id="NoiseTexture2D_hiuv8"]
-noise = SubResource("FastNoiseLite_5w0cv")
-color_ramp = SubResource("Gradient_8kjaj")
-seamless = true
-
-[sub_resource type="ShaderMaterial" id="ShaderMaterial_fc43q"]
-render_priority = 0
-shader = SubResource("Shader_8kjaj")
-shader_parameter/shallow_color = Color(0.08, 0.42, 0.48, 1)
-shader_parameter/deep_color = Color(0.02, 0.14, 0.24, 1)
-shader_parameter/foam_color = Color(0.75, 0.85, 0.88, 1)
-shader_parameter/alpha_shallow = 0.55
-shader_parameter/alpha_deep = 0.92
-shader_parameter/roughness = 0.25
-shader_parameter/water_noise_1 = SubResource("NoiseTexture2D_6vmcb")
-shader_parameter/water_noise_2 = SubResource("NoiseTexture2D_hiuv8")
-shader_parameter/use_foam_texture = false
-shader_parameter/uv_scale = 160.0
-shader_parameter/pixel_density = 32.0
-shader_parameter/time_scale = 0.35
-shader_parameter/psx_fps_snap = 10.0
-shader_parameter/depth_distance = 4.0
-shader_parameter/foam_width = 0.85
-shader_parameter/foam_intensity = 0.8
-shader_parameter/shore_fade_distance = 0.6
-shader_parameter/color_bands = 6.0
-
-[sub_resource type="SphereMesh" id="SphereMesh_5sooq"]
-flip_faces = true
-radius = 502.5
-height = 1005.0
 
 [sub_resource type="MultiMesh" id="MultiMesh_5w0cv"]
 transform_format = 1
@@ -697,21 +481,6 @@ grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
 
-[node name="UnderwaterLayer" type="CanvasLayer" parent="." unique_id=1258152563]
-layer = 2
-visible = false
-
-[node name="UnderwaterScreen" type="ColorRect" parent="UnderwaterLayer" unique_id=176648316 node_paths=PackedStringArray("planet")]
-material = SubResource("ShaderMaterial_underwater")
-anchors_preset = 15
-anchor_right = 1.0
-anchor_bottom = 1.0
-grow_horizontal = 2
-grow_vertical = 2
-mouse_filter = 2
-script = SubResource("GDScript_6vmcb")
-planet = NodePath("../..")
-
 [node name="PSXPostProcess" type="CanvasLayer" parent="." unique_id=1602369433]
 layer = 3
 
@@ -737,11 +506,6 @@ shape = SubResource("CapsuleShape3D_oul6g")
 
 [node name="Bioms" type="Node3D" parent="Level" unique_id=547126146]
 
-[node name="Water" type="MeshInstance3D" parent="Level/Bioms" unique_id=836437820]
-visible = false
-material_override = SubResource("ShaderMaterial_fc43q")
-mesh = SubResource("SphereMesh_5sooq")
-
 [node name="MeshesTrees" type="Node3D" parent="Level/Bioms" unique_id=2034296908 node_paths=PackedStringArray("target_mesh_root", "palette_node")]
 script = ExtResource("14_5xilp")
 target_mesh_root = NodePath("../../../Untitled")
@@ -750,8 +514,6 @@ allowed_scatter_tags = PackedInt32Array(0, 1, 2)
 max_instances = 10100
 scale_min = 3.0
 scale_max = 3.0
-allowed_surface_ids = PackedInt32Array()
-density = 0.0006
 
 [node name="Palette" type="Node3D" parent="Level/Bioms/MeshesTrees" unique_id=2049968543 instance=ExtResource("10_5w0cv")]
 visible = false

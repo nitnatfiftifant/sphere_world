@@ -1,65 +1,135 @@
-# SphereWorld: техническая архитектура
+# SphereWorld — техническая карта проекта
 
-Этот документ фиксирует действующие технические принципы. Лор и устройство мира описаны в [`Дизайн мира.md`](Дизайн%20мира.md), а незавершённые игровые решения вынесены в [`RPG_SYSTEM.md`](RPG_SYSTEM.md).
+Этот документ описывает действующую архитектуру, роли данных и фактические границы систем. Это основной технический документ проекта. Лор и устройство мира описаны отдельно в `doc/Дизайн мира.md`, RPG-механики — в `doc/RPG_SYSTEM.md`.
 
-## Мир и геометрия
+## 1. Мир и базовые ограничения
 
-SphereWorld — RPG от первого лица на внутренней поверхности вручную создаваемой полой планеты. Центр мира находится в `(0, 0, 0)`. Локальный игровой верх направлен к центру, гравитация — радиально наружу.
+SphereWorld — RPG от первого лица на внутренней поверхности вручную создаваемой полой планеты. Центр мира находится в `(0, 0, 0)`. Гравитация направлена от центра наружу, локальный игровой «верх» — к центру.
 
-Геометрия не обязана быть одной идеальной сферической оболочкой. Поддерживаются произвольные ручные формы: пещеры, отверстия, нависающие поверхности, мосты, арки, пересечения и несколько близких поверхностей. Не требовать manifold-топологии и не восстанавливать произвольный мир через шесть граней cube-sphere.
+Геометрия мира не обязана быть одной замкнутой сферической оболочкой. Допустимы арки, мосты, пещеры, отверстия, тоннели, нависающие структуры, пересечения и близко расположенные поверхности. Поэтому системы мира не должны выводить положение воды, тип геометрии, доступность коллизий или семантику объектов только из радиуса планеты.
 
-Blender является источником авторской геометрии и атрибутов. В Godot поступает обычная геометрия, материалы, коллизии и данные размещения. Geometry Nodes могут использоваться для авторинга, но не должны быть обязательным runtime-источником.
+Мир создаётся вручную. Процедурный генератор планеты не является целью проекта.
 
-## Blender Add-on и каналы данных
+## 2. Текущий runtime
 
-Актуальная версия `assets/addon_for_blender/sphereworld_addon.py` — 1.3.2.
+- Engine: Godot 4.8.
+- Renderer: Forward+; Windows backend — D3D12.
+- Physics: Jolt.
+- Main scene: `level/level.tscn`.
+- Player scene: `player/player.tscn`.
 
-Глобальная библиотека содержит 64 Surface ID. Основные атрибуты:
+Основная сцена пока использует старую систему растительности `Level/Bioms/MeshesTrees`: `Palette` содержит исходные модели, `Generated` — сериализованные `MultiMeshInstance3D`. Скрипт `level/meshes_trees.gd` отвечает за Scatter, старую runtime-видимость и прежний пул коллизий деревьев.
 
-- `SW_SurfaceID`: FACE / INT, основной Surface ID.
-- `SW_SurfaceTargetID`: FACE / INT, целевой ID перехода.
-- `SW_SurfaceBlend`: CORNER / FLOAT_COLOR, вес перехода.
-- `SW_ScatterMask0..3`: FACE / INT, независимые Scatter tags.
+Новая система Environment пока не является production-заменой. Она загружается в `environment/tests/environment_far_field_preview.tscn`, где legacy `Generated` скрывается, а старые tree collisions выключаются, чтобы CollisionManager новой системы работал отдельно.
 
-Surface ID и Scatter не должны разделять функциональные каналы. UV0 остаётся авторской UV-картой; экспортные runtime-каналы формируются аддоном. Текущий terrain shader использует Texture2DArray из 64 глобальных слоёв и triplanar sampling.
+## 3. Blender: Surface ID и Scatter
 
-`assets/biome_textures/` и `assets/sphere_terrain/biome_surface_array.res` являются частью действующего Surface ID pipeline. Название папки `biome_textures` историческое и не означает, что требуется система биомов.
+Основной Blender Add-on: `assets/addon_for_blender/sphereworld_addon.py` (версия 1.3.2). Отдельный Scatter Add-on больше не используется.
 
-## Surface gameplay
+### Surface ID
 
-`systems/surface_system.gd` читает основной ID из UV2 меша террейна. Отдельная таблица `surface_type_by_id` преобразует Surface ID в игровой `SurfaceType` для шагов, скорости и частиц.
+Исходные Mesh Attributes:
 
-Таблица gameplay-классификации не выводится автоматически из названия текстуры. Необходимо заполнить её на основании принятой авторской разметки. Неизвестные ID используют `STONE` как явный fallback. Water определяется отдельными группами/метаданными объектов и не выводится из радиуса планеты.
+- `SW_SurfaceID`: FACE / INT — основной Surface ID.
+- `SW_SurfaceTargetID`: FACE / INT — целевой ID для перехода.
+- `SW_SurfaceBlend`: CORNER / FLOAT_COLOR — вес смешивания.
+- `SW_SurfaceTint`: CORNER / FLOAT_COLOR — дополнительный tint, если он задан.
 
-## Environment objects
+Глобальная библиотека содержит 64 Surface ID. Переходы рассчитываются по топологии соседних граней и геодезическому расстоянию вдоль рёбер.
 
-Placement Database является источником истины для расположения объектов. Species Library хранит типы объектов, LOD-модели, параметры видимости, тени, коллизии и interaction tags. Spatial Index группирует placements в пространстве.
+Экспортный контракт:
 
-Текущая проверенная база:
+- UV0 — авторская UV, сохраняется.
+- UV1 — source/target Surface ID.
+- COLOR0 — Surface Blend.
 
-- 44 вида и 10 091 placement;
-- 1 354 near-региона;
-- 1 354 запечённых региональных меша;
-- 919 947 вершин и 458 780 базовых треугольников;
-- 288 far-кластеров;
-- 129 532 треугольника в far-мешах после Stage 10.
+Текущий Godot material хранится в `assets/sphere_terrain/sphere_terrain.tres`, shader source — `assets/sphere_terrain/sphere_terrain.gdshader`, Texture2DArray — `assets/sphere_terrain/biome_surface_array.res`. Исходные 64 текстуры лежат в `assets/biome_textures/00..07/00..07.png`. Их имена исторически содержат `biome`, но фактически это глобальные Surface ID layers. Не удалять и не переименовывать их по одному только имени.
 
-Near renderer использует региональные MeshInstance3D и встроенные LOD ArrayMesh. Far renderer выбирает представление по размеру кластера на экране и использует dither cross-fade. F7 переключает AUTO / FORCE_NEAR / FORCE_FAR.
+### Scatter tags
 
-CollisionManager читает Placement Database и Spatial Index отдельно от renderer. Активация коллизий зависит от активных персонажей/симуляционных anchors, а не от камеры или видимости. Кусты имеют профиль `NONE`; обычные деревья используют trunk collision, крупные виды могут иметь собственные составные профили. Тени растительности по умолчанию не включать обратно без отдельного решения.
+Scatter независим от Surface ID.
 
-Новая система всё ещё проверяется в preview-сцене. Старая `MeshesTrees` остаётся в основной сцене до завершения production-интеграции и отдельной проверки отсутствия двойной геометрии и физических тел.
+- `SW_ScatterMask0..3`: FACE / INT, четыре 16-битных слова для 64 тегов.
+- UV2/UV3 — производные экспортные Scatter channels.
+- Основной Add-on отвечает за назначение тегов и подготовку экспорта.
 
-## Вода
+Исходные Mesh Attributes в `.blend` являются авторскими данными. Экспортные UV можно пересоздать из них. Подготовка экспорта не должна удалять исходные атрибуты.
 
-Старый сферический Water placeholder и экранный underwater effect отключены и удалены из сцен. Новая система ещё не реализована.
+## 4. SurfaceSystem в Godot
 
-Будущая архитектура должна разделять геометрию поверхности воды, объём обнаружения погружения и gameplay-взаимодействие. Не предполагать сферическую поверхность, фиксированный радиус или связь с Surface ID / Scatter. Воздействие на игрока остаётся выключенным до отдельной реализации и проверки.
+`systems/surface_system.gd` читает Surface ID из UV2 террейна и переводит его в игровой `SurfaceType` через `surface_type_by_id`.
 
-## Рабочие правила
+Таблица не заполнена в текущем состоянии проекта. Неизвестный или неразмеченный ID возвращает `STONE`. Это временное нейтральное поведение, а не утверждение, что вся геометрия действительно каменная.
 
-1. Не менять сохранённые авторские данные без явной миграции.
-2. Перед удалением проверить ссылки из сцен, ресурсов, кода и Blender workflow.
-3. Не смешивать рендер-видимость и физическую активацию.
-4. Не оптимизировать геометрию деревьев ради мелкого сокращения полигонов без измеренной причины.
-5. Сначала проверять в Godot, затем объявлять изменение runtime-готовым. Статический анализ не равен запуску сцены.
+Объекты могут задавать тип отдельно через metadata `surface_type`, `surface_id` или группы `surface_water`, `surface_wood`, `surface_stone`.
+
+Старые UV mask fallback больше нет. Composite mask images удалены и не должны возвращаться в `SurfaceSystem`.
+
+## 5. Environment pipeline
+
+Данные текущей растительности мигрировали из старых MultiMesh placements в самостоятельную базу:
+
+- `environment/data/placement_database.tres` — placements и transforms.
+- `environment/data/species_library.tres` — типизированные species definitions, визуальные LOD-слоты, видимость, тени и collision profiles.
+- `environment/data/spatial_index.tres` — near spatial regions.
+- `environment/data/region_mesh_library.res` — запечённые near meshes.
+- `environment/data/vegetation_texture_array_data.res` — shared texture array data.
+- `environment/data/far_field_index.tres` — объединение near regions в far clusters.
+- `environment/data/far_field_mesh_library.res` — запечённая дальняя геометрия.
+
+Подтверждённое состояние данных:
+
+- 44 вида и 10 091 placement.
+- 1 354 near regions.
+- 1 354 regional surfaces, 919 947 вершин и 458 780 треугольников базовой near-геометрии.
+- 288 far clusters.
+- Последняя far bake: 129 532 треугольника, примерно на 71,77% меньше базовой геометрии.
+
+Эти числа описывают размер запечённых данных, а не обещание определённого прироста FPS.
+
+### Runtime roles
+
+- `SWEnvironmentRenderer` создаёт региональные MeshInstance3D и использует общую Texture2DArray/ShaderMaterial.
+- `SWEnvironmentFarFieldRenderer` переключает near/far representation по экранному размеру и текущей камере; переход использует complementary dither fade. F7 переключает AUTO / FORCE_NEAR / FORCE_FAR.
+- `SWEnvironmentCollisionManager` активирует коллизии из Placement Database и Spatial Index вокруг активных anchors. Он не зависит от камеры и видимости.
+
+Collision profiles задаются в SpeciesLibrary. `Bush01–Bush08` имеют `CollisionProfile.NONE`; деревья используют профили стволов. Не добавлять коллизии кустам.
+
+### Поддерживаемые editor build scripts
+
+Это повторяемые этапы построения данных, их следует оставлять в `environment/editor/`:
+
+- `build_environment_texture_array.gd`
+- `build_spatial_index.gd`
+- `bake_region_meshes.gd`
+- `generate_region_mesh_lods.gd`
+- `build_far_field_index.gd`
+- `bake_far_field_cluster_meshes.gd`
+
+Скрипты одноразовой миграции и разового ремонта после завершения этапов удалены. Для уже созданных ресурсов они не нужны в обычном цикле работы.
+
+## 6. Вода
+
+В текущем проекте нет рабочей water system. Старый скрытый `SphereMesh` с фиксированным радиусом, старый water shader и экранный underwater effect удалены.
+
+Будущая реализация должна разделять:
+
+- WaterBody — геометрическую поверхность;
+- WaterVolume — объём для определения нахождения внутри воды;
+- визуальный рендер воды;
+- отдельное взаимодействие с игроком и физикой.
+
+Вода не выводится из радиуса планеты и не смешивается с Surface ID почвы. Воздействие воды на игрока остаётся выключенным до появления отдельной корректной системы.
+
+## 7. Модели и исходные ассеты
+
+`assets/trees/meshes/*.tres`, `assets/trees/models/*.fbx`, `assets/trees/textures/*.png` и `assets/trees/scatter_palette.tscn` пока нужны старой production-сцене и/или текущему Environment data pipeline. Не удалять их до полноценной замены `MeshesTrees` в основной сцене и проверки того, что SpeciesLibrary и bake resources больше не зависят от этих источников.
+
+## 8. Принципы дальнейшей работы
+
+1. Production scene и preview — разные уровни готовности. Не считать preview-интеграцию завершённым production-переходом.
+2. Render visibility не управляет физикой. Активные NPC и другие simulation anchors должны получать коллизии независимо от камеры.
+3. Surface ID, Scatter tags, collision geometry и water volumes — независимые данные/системы.
+4. Удалять одноразовые скрипты после подтверждённого завершения их этапа. Не хранить их под видом поддерживаемого пайплайна.
+5. Не хранить сгенерированные отчёты в `environment/data/`: их можно создавать при проверке и не коммитить.
+6. После изменения сцены или resource graph проверять проект в Godot 4.8. Статический анализ не заменяет runtime-проверку.

@@ -1,13 +1,9 @@
-[gd_scene load_steps=9 format=4 uid="uid://bj4vx68bcovm4"]
+[gd_scene load_steps=5 format=4]
 
-[ext_resource type="PackedScene" path="res://level/level.tscn" id="1_level"]
+[ext_resource type="PackedScene" uid="uid://c3pjj18fkivjj" path="res://level/level.tscn" id="1_level"]
 [ext_resource type="Script" path="res://environment/runtime/sw_environment_renderer.gd" id="2_renderer"]
-[ext_resource type="Resource" path="res://environment/data/placement_database.tres" id="3_database"]
-[ext_resource type="Resource" path="res://environment/data/spatial_index.tres" id="4_spatial"]
-[ext_resource type="Resource" path="res://environment/data/vegetation_texture_array_data.res" id="5_texture_data"]
-[ext_resource type="Resource" path="res://environment/data/region_mesh_library.res" id="6_region_library"]
-[ext_resource type="Script" path="res://environment/runtime/sw_environment_far_field_renderer.gd" id="7_far_renderer"]
-[ext_resource type="Script" path="res://environment/runtime/sw_environment_collision_manager.gd" id="8_collision_manager"]
+[ext_resource type="Script" path="res://environment/runtime/sw_environment_far_field_renderer.gd" id="3_far_renderer"]
+[ext_resource type="Script" path="res://environment/runtime/sw_environment_collision_manager.gd" id="4_collision_manager"]
 
 [node name="EnvironmentFarFieldPreview" instance=ExtResource("1_level")]
 
@@ -16,25 +12,10 @@ enable_tree_collisions = false
 
 [node name="DatabaseRenderer" type="Node3D" parent="Level/Bioms/MeshesTrees"]
 script = ExtResource("2_renderer")
-placement_database = ExtResource("3_database")
-spatial_index = ExtResource("4_spatial")
-texture_array_data = ExtResource("5_texture_data")
-region_mesh_library = ExtResource("6_region_library")
-hide_legacy_generated = true
 
 [node name="FarFieldRenderer" type="Node" parent="Level/Bioms/MeshesTrees/DatabaseRenderer"]
-script = ExtResource("7_far_renderer")
+script = ExtResource("3_far_renderer")
 near_renderer_path = NodePath("..")
 
 [node name="EnvironmentCollisionManager" type="Node3D" parent="Level/Bioms/MeshesTrees"]
-script = ExtResource("8_collision_manager")
-placement_database = ExtResource("3_database")
-spatial_index = ExtResource("4_spatial")
-anchor_groups = Array[StringName]([&"player", &"sw_environment_simulation_anchor"])
-activation_radius = 20.0
-deactivation_radius = 25.0
-update_interval = 0.0
-max_shape_extent = 64.0
-clamp_oversized_shapes = false
-reject_unsupported_shapes = true
-log_activated_colliders = true
+script = ExtResource("4_collision_manager")

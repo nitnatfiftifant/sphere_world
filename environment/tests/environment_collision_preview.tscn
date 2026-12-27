@@ -1,20 +1,12 @@
-[gd_scene format=4 uid="uid://botq5mff2r0sc"]
+[gd_scene format=4 uid="uid://d4jauo00own3u"]
 
 [ext_resource type="Script" uid="uid://dwdx1p6gvch2p" path="res://level/level.gd" id="1_rrgor"]
 [ext_resource type="Script" uid="uid://cuyj5h343baof" path="res://systems/surface_system.gd" id="2_rmyb8"]
 [ext_resource type="Shader" uid="uid://b140ab0kdn48b" path="res://assets/panini/panini_projection.gdshader" id="3_u4urt"]
-[ext_resource type="Shader" uid="uid://b5cj1tw648tn7" path="res://assets/shaders/underwater_psx.gdshader" id="4_ksc8f"]
-[ext_resource type="Script" uid="uid://d3vlke3rjiw6t" path="res://level/underwater_controller.gd" id="5_0vqnl"]
 [ext_resource type="Shader" uid="uid://cw1e0qw4pjrfs" path="res://assets/shaders/ps_post_shader.gdshader" id="6_7hskw"]
 [ext_resource type="PackedScene" uid="uid://cp3ax1bhg7h66" path="res://player/player.tscn" id="7_orn8j"]
-[ext_resource type="Script" uid="uid://dndqm7ltykaui" path="res://player/player.gd" id="8_hln4e"]
-[ext_resource type="Script" uid="uid://dwas5ckakwc87" path="res://items/weapons/weapon_melee.gd" id="9_dwg8k"]
-[ext_resource type="Resource" path="res://resources/items/weapons/old_sword.tres" id="10_qp5f0"]
-[ext_resource type="Script" uid="uid://bmk83obwikksr" path="res://player/footsteps_controller.gd" id="11_yn7xo"]
 [ext_resource type="AudioStream" uid="uid://brhvo6vx0sslf" path="res://assets/audio/footsteps/step1.wav" id="12_2sjus"]
-[ext_resource type="Script" uid="uid://8veghy3kuia8" path="res://player/character_sheet.gd" id="13_gd3ab"]
 [ext_resource type="Script" uid="uid://bojm62kct0c1j" path="res://resources/character/race_data.gd" id="14_wcx84"]
-[ext_resource type="Shader" uid="uid://cxgruf16lphv6" path="res://assets/shaders/water_psx.gdshader" id="15_o5ofm"]
 [ext_resource type="Script" uid="uid://bx4l8ed8eu48y" path="res://level/meshes_trees.gd" id="16_1xre1"]
 [ext_resource type="PackedScene" path="res://assets/trees/scatter_palette.tscn" id="17_opio4"]
 [ext_resource type="ArrayMesh" uid="uid://c4xxdviivui0y" path="res://assets/trees/meshes/bush01.tres" id="18_mbvan"]
@@ -74,8 +66,6 @@
 [ext_resource type="PackedScene" uid="uid://durg3whofh8rv" path="res://objects/house.tscn" id="72_7hpbf"]
 [ext_resource type="PackedScene" uid="uid://dy7q2myrbg0mq" path="res://assets/pyramide/build_test-col.glb" id="73_yb134"]
 [ext_resource type="PackedScene" uid="uid://bd75fcnlk8e5a" path="res://items/collectables/collectible.tscn" id="74_31mr1"]
-[ext_resource type="Script" uid="uid://clmf8o1ds6n2h" path="res://items/collectables/collectible.gd" id="75_1gqbb"]
-[ext_resource type="Resource" uid="uid://dswtwp4x7hexf" path="res://resources/items/test_collectible.tres" id="76_l246x"]
 [ext_resource type="PackedScene" uid="uid://cuohlt4ayblis" path="res://assets/sphere_terrain/Untitled.glb" id="77_1cqn7"]
 
 [sub_resource type="Environment" id="Environment_world"]
@@ -102,8 +92,62 @@ shader = ExtResource("3_u4urt")
 shader_parameter/panini_amount = 0.3310000157225
 shader_parameter/zoom_compensation = 1.5
 
+[sub_resource type="Shader" id="Shader_mgtwu"]
+code = "shader_type canvas_item;
+
+uniform sampler2D SCREEN_TEXTURE : hint_screen_texture, filter_nearest;
+
+uniform float submerge_amount : hint_range(0.0, 1.0, 0.01) = 0.0;
+uniform vec3 tint_color : source_color = vec3(0.08, 0.38, 0.45);
+uniform float tint_strength : hint_range(0.0, 1.0, 0.05) = 0.6;
+uniform float wave_amplitude : hint_range(0.0, 0.03, 0.001) = 0.009;
+uniform float wave_frequency : hint_range(2.0, 40.0, 1.0) = 14.0;
+uniform float wave_speed : hint_range(0.0, 5.0, 0.1) = 1.6;
+uniform float psx_fps_snap : hint_range(0.0, 30.0, 1.0) = 12.0;
+uniform float caustic_strength : hint_range(0.0, 0.5, 0.02) = 0.16;
+uniform float vignette_strength : hint_range(0.0, 1.0, 0.05) = 0.65;
+
+void fragment() {
+	float s = clamp(submerge_amount, 0.0, 1.0);
+	if (s <= 0.001) {
+		COLOR = texture(SCREEN_TEXTURE, SCREEN_UV);
+	} else {
+		float t = TIME * wave_speed;
+		if (psx_fps_snap > 0.5) {
+			t = floor(t * psx_fps_snap) / psx_fps_snap;
+		}
+
+		// Плавное нарастание волнового искажения с глубиной погружения
+		float amp = wave_amplitude * s;
+		vec2 uv = SCREEN_UV;
+		uv.x += sin(uv.y * wave_frequency + t * 2.1) * amp;
+		uv.y += cos(uv.x * wave_frequency * 0.8 + t * 1.7) * (amp * 0.6);
+		uv = clamp(uv, vec2(0.001), vec2(0.999));
+
+		vec3 raw_col = texture(SCREEN_TEXTURE, SCREEN_UV).rgb;
+		vec3 col = texture(SCREEN_TEXTURE, uv).rgb;
+
+		// Подводная глубина и тинт
+		vec3 tinted = mix(col, col * tint_color * 1.6 + tint_color * 0.22, tint_strength * s);
+
+		// Пиксельные каустики сверху
+		vec2 c_uv = floor(uv * vec2(64.0, 36.0)) / vec2(64.0, 36.0);
+		float c_wave = sin(c_uv.x * 18.0 + t * 1.5) * cos(c_uv.y * 14.0 - t * 1.2);
+		float caustic = step(0.65, c_wave) * (1.0 - uv.y) * caustic_strength * s;
+		tinted += vec3(0.35, 0.85, 0.90) * caustic;
+
+		// Глубокая подводная виньетка
+		float dist = distance(SCREEN_UV, vec2(0.5));
+		float vig = 1.0 - (vignette_strength * s) * smoothstep(0.35, 0.95, dist);
+		tinted *= clamp(vig, 0.0, 1.0);
+
+		COLOR = vec4(mix(raw_col, tinted, s), 1.0);
+	}
+}
+"
+
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_underwater"]
-shader = ExtResource("4_ksc8f")
+shader = SubResource("Shader_mgtwu")
 shader_parameter/submerge_amount = 0.0
 shader_parameter/tint_color = Color(0.08, 0.38, 0.45, 1)
 shader_parameter/tint_strength = 0.55
@@ -113,6 +157,21 @@ shader_parameter/wave_speed = 1.6
 shader_parameter/psx_fps_snap = 12.0
 shader_parameter/caustic_strength = 0.14
 shader_parameter/vignette_strength = 0.65
+
+[sub_resource type="GDScript" id="GDScript_6vmcb"]
+script/source = "extends ColorRect
+
+## Temporarily disabled. Water is no longer inferred from a fixed planetary radius.
+## Keep the scene node and shader resources for a future geometry-driven water system.
+
+@export var planet: Node3D
+
+
+func _ready() -> void:
+	visible = false
+	set_process(false)
+	set_physics_process(false)
+"
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_psx"]
 shader = ExtResource("6_7hskw")
@@ -137,6 +196,87 @@ stream_0/stream = ExtResource("12_2sjus")
 script = ExtResource("14_wcx84")
 metadata/_custom_type_script = "uid://bojm62kct0c1j"
 
+[sub_resource type="Shader" id="Shader_8kjaj"]
+code = "shader_type spatial;
+render_mode blend_mix, depth_draw_opaque, cull_back;
+
+uniform vec3 shallow_color : source_color = vec3(0.08, 0.42, 0.48);
+uniform vec3 deep_color : source_color = vec3(0.02, 0.14, 0.24);
+uniform vec3 foam_color : source_color = vec3(0.75, 0.85, 0.88);
+
+uniform float alpha_shallow : hint_range(0.0, 1.0, 0.05) = 0.55;
+uniform float alpha_deep : hint_range(0.0, 1.0, 0.05) = 0.92;
+uniform float roughness : hint_range(0.0, 1.0, 0.05) = 0.25;
+
+uniform sampler2D water_noise_1 : filter_nearest, repeat_enable;
+uniform sampler2D water_noise_2 : filter_nearest, repeat_enable;
+uniform sampler2D foam_texture : source_color, filter_nearest, repeat_enable;
+uniform bool use_foam_texture = false;
+
+uniform sampler2D depth_tex : hint_depth_texture, repeat_disable, filter_nearest;
+
+uniform float uv_scale : hint_range(1.0, 512.0, 1.0) = 160.0;
+uniform float pixel_density : hint_range(8.0, 128.0, 4.0) = 32.0;
+uniform float time_scale : hint_range(0.0, 5.0, 0.05) = 0.35;
+uniform float psx_fps_snap : hint_range(0.0, 30.0, 1.0) = 10.0;
+
+uniform float depth_distance : hint_range(0.1, 20.0, 0.1) = 4.0;
+uniform float foam_width : hint_range(0.05, 5.0, 0.05) = 0.85;
+uniform float foam_intensity : hint_range(0.0, 1.0, 0.05) = 0.8;
+uniform float shore_fade_distance : hint_range(0.05, 5.0, 0.05) = 0.6;
+uniform float color_bands : hint_range(2.0, 16.0, 1.0) = 6.0;
+
+vec2 snap_uv(vec2 uv, float density) {
+	return floor(uv * density) / density;
+}
+
+void fragment() {
+	float t = TIME * time_scale;
+	if (psx_fps_snap > 0.5) {
+		t = floor(t * psx_fps_snap) / psx_fps_snap;
+	}
+
+	vec2 base_uv = UV * uv_scale;
+	vec2 uv1 = snap_uv(base_uv + vec2(t * 0.18, t * 0.11), pixel_density);
+	vec2 uv2 = snap_uv(base_uv * 1.35 + vec2(-t * 0.14, t * 0.16), pixel_density);
+
+	float n1 = texture(water_noise_1, uv1).r;
+	float n2 = texture(water_noise_2, uv2).r;
+	float wave = (n1 + n2) * 0.5;
+
+	// Глубина под поверхностью воды
+	float depth_r = textureLod(depth_tex, SCREEN_UV, 0.0).r;
+	vec4 world_pos = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, depth_r, 1.0);
+	world_pos.xyz /= world_pos.w;
+	float depth_diff = max(0.0, VERTEX.z - world_pos.z);
+
+	float depth_factor = clamp(depth_diff / max(depth_distance, 0.01), 0.0, 1.0);
+	// Полосатый PSX-переход глубины + рябь
+	float banded_depth = floor((depth_factor + (wave - 0.5) * 0.18) * color_bands) / color_bands;
+	banded_depth = clamp(banded_depth, 0.0, 1.0);
+
+	vec3 water_col = mix(shallow_color, deep_color, banded_depth);
+	// Лёгкие пиксельные блики/рябь на поверхности
+	float ripple_highlight = step(0.68, wave);
+	water_col += vec3(0.06, 0.09, 0.10) * ripple_highlight;
+
+	// Береговая пена (foam)
+	float foam_zone = 1.0 - smoothstep(0.0, foam_width, depth_diff);
+	float foam_noise = use_foam_texture ? texture(foam_texture, uv1).r : n1;
+	float foam_edge = step(0.45, foam_noise + foam_zone * 0.65) * foam_zone;
+	water_col = mix(water_col, foam_color, foam_edge * foam_intensity);
+
+	float shore_alpha = smoothstep(0.0, shore_fade_distance, depth_diff);
+	float base_alpha = mix(alpha_shallow, alpha_deep, depth_factor);
+	float final_alpha = clamp(mix(base_alpha, 0.95, foam_edge * foam_intensity) * shore_alpha, 0.0, 1.0);
+
+	ALBEDO = water_col;
+	ROUGHNESS = roughness;
+	SPECULAR = 0.25;
+	ALPHA = final_alpha;
+}
+"
+
 [sub_resource type="Gradient" id="Gradient_gii56"]
 
 [sub_resource type="FastNoiseLite" id="FastNoiseLite_mgtwu"]
@@ -158,7 +298,7 @@ seamless = true
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_fc43q"]
 render_priority = 0
-shader = ExtResource("15_o5ofm")
+shader = SubResource("Shader_8kjaj")
 shader_parameter/shallow_color = Color(0.08, 0.42, 0.48, 1)
 shader_parameter/deep_color = Color(0.02, 0.14, 0.24, 1)
 shader_parameter/foam_color = Color(0.75, 0.85, 0.88, 1)
@@ -590,7 +730,7 @@ anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
-script = ExtResource("5_0vqnl")
+script = SubResource("GDScript_6vmcb")
 planet = NodePath("../..")
 
 [node name="PSXPostProcess" type="CanvasLayer" parent="." unique_id=1602369433]
@@ -606,39 +746,19 @@ grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
 
-[node name="Player" parent="." unique_id=1652843523 node_paths=PackedStringArray("character_sheet", "cam", "footsteps", "planet") instance=ExtResource("7_orn8j")]
+[node name="Player" parent="." unique_id=1652843523 node_paths=PackedStringArray("planet") instance=ExtResource("7_orn8j")]
 transform = Transform3D(-0.9659258, 0, -0.25881913, 0, 1, 0, 0.25881913, 0, -0.9659258, 40.298565, -365.71695, 2.1481428)
-script = ExtResource("8_hln4e")
-character_sheet = NodePath("CharacterSheet")
 sprint_speed = 100.0
-cam = NodePath("Head")
-footsteps = NodePath("FootstepsController")
 planet = NodePath("..")
 align_speed = 30.0
 
 [node name="CollisionShape3D" parent="Player" index="0" unique_id=1594220464]
 shape = SubResource("CapsuleShape3D_oul6g")
 
-[node name="Camera3D" parent="Player/Head" parent_id_path=PackedInt32Array(1652843523, 888619302) index="0" unique_id=1872175510]
-fov = 100.0
-size = 0.355
-near = 0.005
-
-[node name="Hand" parent="Player/Head" parent_id_path=PackedInt32Array(1652843523, 888619302) index="1" unique_id=1994087937]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -0.59226525)
-
-[node name="OldSword" parent="Player/Head/Hand" index="0" unique_id=39834048 node_paths=PackedStringArray("hit_box")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.25, -0.25, 0)
-script = ExtResource("9_dwg8k")
-weapon_config = ExtResource("10_qp5f0")
-hit_box = NodePath("HitBox")
-
 [node name="FootstepsController" parent="Player" index="2" unique_id=2064430657]
-script = ExtResource("11_yn7xo")
 fallback_step_sound = SubResource("AudioStreamRandomizer_yhpql")
 
 [node name="CharacterSheet" parent="Player" index="3" unique_id=1632892498]
-script = ExtResource("13_gd3ab")
 race = SubResource("Resource_qjkh3")
 
 [node name="Level" type="Node3D" parent="." unique_id=1183397069]
@@ -659,11 +779,8 @@ max_instances = 10100
 scale_min = 3.0
 scale_max = 3.0
 enable_tree_collisions = false
-allowed_surface_ids = PackedInt32Array()
-density = 0.0006
 
-[node name="Palette" type="Node3D" parent="Level/Bioms/MeshesTrees" unique_id=2049968543 instance=ExtResource("17_opio4")]
-visible = false
+[node name="Palette" parent="Level/Bioms/MeshesTrees" unique_id=2049968543 instance=ExtResource("17_opio4")]
 
 [node name="Generated" type="Node3D" parent="Level/Bioms/MeshesTrees" unique_id=2000965146]
 
@@ -1029,7 +1146,7 @@ rings = 12
 
 [node name="Builds" type="Node3D" parent="." unique_id=47905563]
 
-[node name="pyramide_col" type="Node3D" parent="Builds" unique_id=1113150409 instance=ExtResource("70_t6nkt")]
+[node name="pyramide_col" parent="Builds" unique_id=1113150409 instance=ExtResource("70_t6nkt")]
 transform = Transform3D(0.9930985, 0.11728327, 0, -0.0818182, 0.6927973, -0.7164759, -0.084030636, 0.71153116, 0.69761187, 0, 0, 0)
 
 [node name="MeshInstance3D2" type="MeshInstance3D" parent="Builds" unique_id=2134725704]
@@ -1053,32 +1170,6 @@ planet = NodePath("../../../..")
 [node name="House" parent="Builds/Village/House/GravityPintHelper" unique_id=1644138251 instance=ExtResource("72_7hpbf")]
 transform = Transform3D(1, 0, 0, 0, 0.99999994, 0, 0, 0, 0.99999994, 0, 0, 0)
 
-[node name="CSGBox3D" parent="Builds/Village/House/GravityPintHelper/House/CSGCombiner3D" parent_id_path=PackedInt32Array(1644138251, 1163239982) index="0" unique_id=1370571312]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.5, 1.5, 0)
-size = Vector3(6, 3, 5)
-
-[node name="CSGBox3D3" parent="Builds/Village/House/GravityPintHelper/House/CSGCombiner3D" parent_id_path=PackedInt32Array(1644138251, 1163239982) index="1" unique_id=449013052]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.5, 1.5000001, 0)
-operation = 2
-size = Vector3(5.8, 2.8, 4.8)
-
-[node name="CSGBox3D2" parent="Builds/Village/House/GravityPintHelper/House/CSGCombiner3D" parent_id_path=PackedInt32Array(1644138251, 1163239982) index="2" unique_id=525779498]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1.0999999, 2.4)
-operation = 2
-size = Vector3(1, 2, 1)
-
-[node name="CSGBox3D4" parent="Builds/Village/House/GravityPintHelper/House/CSGCombiner3D" parent_id_path=PackedInt32Array(1644138251, 1163239982) index="3" unique_id=1920231580]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2, 2.1999998, 2.4)
-operation = 2
-
-[node name="CSGBox3D5" parent="Builds/Village/House/GravityPintHelper/House/CSGCombiner3D" parent_id_path=PackedInt32Array(1644138251, 1163239982) index="4" unique_id=1125311826]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3.5, 2.1999998, 4.4703484e-08)
-operation = 2
-
-[node name="CSGBox3D6" parent="Builds/Village/House/GravityPintHelper/House/CSGCombiner3D" parent_id_path=PackedInt32Array(1644138251, 1163239982) index="5" unique_id=786874928]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.5, 2.1999998, -2.6)
-operation = 2
-
 [node name="CSGBakedCollisionShape3D" parent="Builds/Village/House/GravityPintHelper/House/StaticBody3D" parent_id_path=PackedInt32Array(1644138251, 845056518) index="0" unique_id=175929097]
 shape = SubResource("ConcavePolygonShape3D_5s0bv")
 
@@ -1092,32 +1183,6 @@ planet = NodePath("../../../..")
 
 [node name="House" parent="Builds/Village/House2/GravityPintHelper" unique_id=1935740485 instance=ExtResource("72_7hpbf")]
 transform = Transform3D(1, 0, 0, 0, 0.99999994, 0, 0, 0, 0.99999994, 0, 0, 0)
-
-[node name="CSGBox3D" parent="Builds/Village/House2/GravityPintHelper/House/CSGCombiner3D" parent_id_path=PackedInt32Array(1935740485, 1163239982) index="0" unique_id=1370571312]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.5, 1.5, 0)
-size = Vector3(6, 3, 5)
-
-[node name="CSGBox3D3" parent="Builds/Village/House2/GravityPintHelper/House/CSGCombiner3D" parent_id_path=PackedInt32Array(1935740485, 1163239982) index="1" unique_id=449013052]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.5, 1.5000001, 0)
-operation = 2
-size = Vector3(5.8, 2.8, 4.8)
-
-[node name="CSGBox3D2" parent="Builds/Village/House2/GravityPintHelper/House/CSGCombiner3D" parent_id_path=PackedInt32Array(1935740485, 1163239982) index="2" unique_id=525779498]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1.0999999, 2.4)
-operation = 2
-size = Vector3(1, 2, 1)
-
-[node name="CSGBox3D4" parent="Builds/Village/House2/GravityPintHelper/House/CSGCombiner3D" parent_id_path=PackedInt32Array(1935740485, 1163239982) index="3" unique_id=1920231580]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2, 2.1999998, 2.4)
-operation = 2
-
-[node name="CSGBox3D5" parent="Builds/Village/House2/GravityPintHelper/House/CSGCombiner3D" parent_id_path=PackedInt32Array(1935740485, 1163239982) index="4" unique_id=1125311826]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3.5, 2.1999998, 4.4703484e-08)
-operation = 2
-
-[node name="CSGBox3D6" parent="Builds/Village/House2/GravityPintHelper/House/CSGCombiner3D" parent_id_path=PackedInt32Array(1935740485, 1163239982) index="5" unique_id=786874928]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.5, 2.1999998, -2.6)
-operation = 2
 
 [node name="CSGBakedCollisionShape3D" parent="Builds/Village/House2/GravityPintHelper/House/StaticBody3D" parent_id_path=PackedInt32Array(1935740485, 845056518) index="0" unique_id=175929097]
 shape = SubResource("ConcavePolygonShape3D_5s0bv")
@@ -1133,32 +1198,6 @@ planet = NodePath("../../../..")
 [node name="House" parent="Builds/Village/House3/GravityPintHelper" unique_id=61009371 instance=ExtResource("72_7hpbf")]
 transform = Transform3D(1, 0, 0, 0, 0.99999994, 0, 0, 0, 0.99999994, 0, 0, 0)
 
-[node name="CSGBox3D" parent="Builds/Village/House3/GravityPintHelper/House/CSGCombiner3D" parent_id_path=PackedInt32Array(61009371, 1163239982) index="0" unique_id=1370571312]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.5, 1.5, 0)
-size = Vector3(6, 3, 5)
-
-[node name="CSGBox3D3" parent="Builds/Village/House3/GravityPintHelper/House/CSGCombiner3D" parent_id_path=PackedInt32Array(61009371, 1163239982) index="1" unique_id=449013052]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.5, 1.5000001, 0)
-operation = 2
-size = Vector3(5.8, 2.8, 4.8)
-
-[node name="CSGBox3D2" parent="Builds/Village/House3/GravityPintHelper/House/CSGCombiner3D" parent_id_path=PackedInt32Array(61009371, 1163239982) index="2" unique_id=525779498]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1.0999999, 2.4)
-operation = 2
-size = Vector3(1, 2, 1)
-
-[node name="CSGBox3D4" parent="Builds/Village/House3/GravityPintHelper/House/CSGCombiner3D" parent_id_path=PackedInt32Array(61009371, 1163239982) index="3" unique_id=1920231580]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2, 2.1999998, 2.4)
-operation = 2
-
-[node name="CSGBox3D5" parent="Builds/Village/House3/GravityPintHelper/House/CSGCombiner3D" parent_id_path=PackedInt32Array(61009371, 1163239982) index="4" unique_id=1125311826]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3.5, 2.1999998, 4.4703484e-08)
-operation = 2
-
-[node name="CSGBox3D6" parent="Builds/Village/House3/GravityPintHelper/House/CSGCombiner3D" parent_id_path=PackedInt32Array(61009371, 1163239982) index="5" unique_id=786874928]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.5, 2.1999998, -2.6)
-operation = 2
-
 [node name="CSGBakedCollisionShape3D" parent="Builds/Village/House3/GravityPintHelper/House/StaticBody3D" parent_id_path=PackedInt32Array(61009371, 845056518) index="0" unique_id=175929097]
 shape = SubResource("ConcavePolygonShape3D_5s0bv")
 
@@ -1173,32 +1212,6 @@ planet = NodePath("../../../..")
 [node name="House" parent="Builds/Village/House4/GravityPintHelper" unique_id=1038913814 instance=ExtResource("72_7hpbf")]
 transform = Transform3D(1, 0, 0, 0, 0.99999994, 0, 0, 0, 0.99999994, 0, 0, 0)
 
-[node name="CSGBox3D" parent="Builds/Village/House4/GravityPintHelper/House/CSGCombiner3D" parent_id_path=PackedInt32Array(1038913814, 1163239982) index="0" unique_id=1370571312]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.5, 1.5, 0)
-size = Vector3(6, 3, 5)
-
-[node name="CSGBox3D3" parent="Builds/Village/House4/GravityPintHelper/House/CSGCombiner3D" parent_id_path=PackedInt32Array(1038913814, 1163239982) index="1" unique_id=449013052]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.5, 1.5000001, 0)
-operation = 2
-size = Vector3(5.8, 2.8, 4.8)
-
-[node name="CSGBox3D2" parent="Builds/Village/House4/GravityPintHelper/House/CSGCombiner3D" parent_id_path=PackedInt32Array(1038913814, 1163239982) index="2" unique_id=525779498]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1.0999999, 2.4)
-operation = 2
-size = Vector3(1, 2, 1)
-
-[node name="CSGBox3D4" parent="Builds/Village/House4/GravityPintHelper/House/CSGCombiner3D" parent_id_path=PackedInt32Array(1038913814, 1163239982) index="3" unique_id=1920231580]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2, 2.1999998, 2.4)
-operation = 2
-
-[node name="CSGBox3D5" parent="Builds/Village/House4/GravityPintHelper/House/CSGCombiner3D" parent_id_path=PackedInt32Array(1038913814, 1163239982) index="4" unique_id=1125311826]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3.5, 2.1999998, 4.4703484e-08)
-operation = 2
-
-[node name="CSGBox3D6" parent="Builds/Village/House4/GravityPintHelper/House/CSGCombiner3D" parent_id_path=PackedInt32Array(1038913814, 1163239982) index="5" unique_id=786874928]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.5, 2.1999998, -2.6)
-operation = 2
-
 [node name="CSGBakedCollisionShape3D" parent="Builds/Village/House4/GravityPintHelper/House/StaticBody3D" parent_id_path=PackedInt32Array(1038913814, 845056518) index="0" unique_id=175929097]
 shape = SubResource("ConcavePolygonShape3D_5s0bv")
 
@@ -1212,32 +1225,6 @@ planet = NodePath("../../../..")
 
 [node name="House" parent="Builds/Village/House5/GravityPintHelper" unique_id=1753190227 instance=ExtResource("72_7hpbf")]
 transform = Transform3D(1, 0, 0, 0, 0.99999994, 0, 0, 0, 0.99999994, 0, 0, 0)
-
-[node name="CSGBox3D" parent="Builds/Village/House5/GravityPintHelper/House/CSGCombiner3D" parent_id_path=PackedInt32Array(1753190227, 1163239982) index="0" unique_id=1370571312]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.5, 1.5, 0)
-size = Vector3(6, 3, 5)
-
-[node name="CSGBox3D3" parent="Builds/Village/House5/GravityPintHelper/House/CSGCombiner3D" parent_id_path=PackedInt32Array(1753190227, 1163239982) index="1" unique_id=449013052]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.5, 1.5000001, 0)
-operation = 2
-size = Vector3(5.8, 2.8, 4.8)
-
-[node name="CSGBox3D2" parent="Builds/Village/House5/GravityPintHelper/House/CSGCombiner3D" parent_id_path=PackedInt32Array(1753190227, 1163239982) index="2" unique_id=525779498]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1.0999999, 2.4)
-operation = 2
-size = Vector3(1, 2, 1)
-
-[node name="CSGBox3D4" parent="Builds/Village/House5/GravityPintHelper/House/CSGCombiner3D" parent_id_path=PackedInt32Array(1753190227, 1163239982) index="3" unique_id=1920231580]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2, 2.1999998, 2.4)
-operation = 2
-
-[node name="CSGBox3D5" parent="Builds/Village/House5/GravityPintHelper/House/CSGCombiner3D" parent_id_path=PackedInt32Array(1753190227, 1163239982) index="4" unique_id=1125311826]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3.5, 2.1999998, 4.4703484e-08)
-operation = 2
-
-[node name="CSGBox3D6" parent="Builds/Village/House5/GravityPintHelper/House/CSGCombiner3D" parent_id_path=PackedInt32Array(1753190227, 1163239982) index="5" unique_id=786874928]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.5, 2.1999998, -2.6)
-operation = 2
 
 [node name="CSGBakedCollisionShape3D" parent="Builds/Village/House5/GravityPintHelper/House/StaticBody3D" parent_id_path=PackedInt32Array(1753190227, 845056518) index="0" unique_id=175929097]
 shape = SubResource("ConcavePolygonShape3D_5s0bv")
@@ -1267,42 +1254,13 @@ planet = NodePath("../../../..")
 [node name="House" parent="Builds/Village/House6/GravityPintHelper" unique_id=1753521408 instance=ExtResource("72_7hpbf")]
 transform = Transform3D(1, 0, 0, 0, 0.99999994, 0, 0, 0, 0.99999994, 0, 0, 0)
 
-[node name="CSGBox3D" parent="Builds/Village/House6/GravityPintHelper/House/CSGCombiner3D" parent_id_path=PackedInt32Array(1753521408, 1163239982) index="0" unique_id=1370571312]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.5, 1.5, 0)
-size = Vector3(6, 3, 5)
-
-[node name="CSGBox3D3" parent="Builds/Village/House6/GravityPintHelper/House/CSGCombiner3D" parent_id_path=PackedInt32Array(1753521408, 1163239982) index="1" unique_id=449013052]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.5, 1.5000001, 0)
-operation = 2
-size = Vector3(5.8, 2.8, 4.8)
-
-[node name="CSGBox3D2" parent="Builds/Village/House6/GravityPintHelper/House/CSGCombiner3D" parent_id_path=PackedInt32Array(1753521408, 1163239982) index="2" unique_id=525779498]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1.0999999, 2.4)
-operation = 2
-size = Vector3(1, 2, 1)
-
-[node name="CSGBox3D4" parent="Builds/Village/House6/GravityPintHelper/House/CSGCombiner3D" parent_id_path=PackedInt32Array(1753521408, 1163239982) index="3" unique_id=1920231580]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2, 2.1999998, 2.4)
-operation = 2
-
-[node name="CSGBox3D5" parent="Builds/Village/House6/GravityPintHelper/House/CSGCombiner3D" parent_id_path=PackedInt32Array(1753521408, 1163239982) index="4" unique_id=1125311826]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3.5, 2.1999998, 4.4703484e-08)
-operation = 2
-
-[node name="CSGBox3D6" parent="Builds/Village/House6/GravityPintHelper/House/CSGCombiner3D" parent_id_path=PackedInt32Array(1753521408, 1163239982) index="5" unique_id=786874928]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.5, 2.1999998, -2.6)
-operation = 2
-
 [node name="CSGBakedCollisionShape3D" parent="Builds/Village/House6/GravityPintHelper/House/StaticBody3D" parent_id_path=PackedInt32Array(1753521408, 845056518) index="0" unique_id=175929097]
 shape = SubResource("ConcavePolygonShape3D_5s0bv")
 
-[node name="Collectible" type="Area3D" parent="." unique_id=1485351728 instance=ExtResource("74_31mr1")]
+[node name="Collectible" parent="." unique_id=1485351728 instance=ExtResource("74_31mr1")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 9.536743e-07, -496.6767, -10.204874)
-script = ExtResource("75_1gqbb")
-item_data = ExtResource("76_l246x")
-metadata/_custom_type_script = "uid://clmf8o1ds6n2h"
 
-[node name="Untitled" type="Node3D" parent="." unique_id=886225499 instance=ExtResource("77_1cqn7")]
+[node name="Untitled" parent="." unique_id=886225499 instance=ExtResource("77_1cqn7")]
 
 [editable path="Player"]
 [editable path="Builds/Village/House/GravityPintHelper/House"]

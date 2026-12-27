@@ -14,3 +14,6 @@ export_credentials.cfg
 .mono/
 data_*/
 mono_crash.*.json
+
+# Generated environment validation and bake reports
+environment/data/*_report.txt
