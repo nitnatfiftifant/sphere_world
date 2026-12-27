@@ -1,0 +1,225 @@
+[gd_scene load_steps=45 format=4]
+
+[ext_resource type="ArrayMesh" uid="uid://c4xxdviivui0y" path="res://assets/trees/meshes/bush01.tres" id="mesh_1"]
+[ext_resource type="ArrayMesh" uid="uid://cyjhib4iq61c8" path="res://assets/trees/meshes/bush02.tres" id="mesh_2"]
+[ext_resource type="ArrayMesh" uid="uid://ro1unu8am0hw" path="res://assets/trees/meshes/bush03.tres" id="mesh_3"]
+[ext_resource type="ArrayMesh" uid="uid://cdgm002uuy47t" path="res://assets/trees/meshes/bush04.tres" id="mesh_4"]
+[ext_resource type="ArrayMesh" uid="uid://cj743in8h8gc2" path="res://assets/trees/meshes/bush05.tres" id="mesh_5"]
+[ext_resource type="ArrayMesh" uid="uid://ci2mmen2jf6sb" path="res://assets/trees/meshes/bush06.tres" id="mesh_6"]
+[ext_resource type="ArrayMesh" uid="uid://paxtkncfsiet" path="res://assets/trees/meshes/bush07.tres" id="mesh_7"]
+[ext_resource type="ArrayMesh" uid="uid://d2xropum5j80w" path="res://assets/trees/meshes/bush08.tres" id="mesh_8"]
+[ext_resource type="ArrayMesh" uid="uid://cvr62p3wt5vjm" path="res://assets/trees/meshes/tree01.tres" id="mesh_9"]
+[ext_resource type="ArrayMesh" uid="uid://bky3whuyo8r65" path="res://assets/trees/meshes/tree02.tres" id="mesh_10"]
+[ext_resource type="ArrayMesh" uid="uid://dkcaruepw2hyw" path="res://assets/trees/meshes/tree03.tres" id="mesh_11"]
+[ext_resource type="ArrayMesh" uid="uid://2lmlkty2amip" path="res://assets/trees/meshes/tree04.tres" id="mesh_12"]
+[ext_resource type="ArrayMesh" uid="uid://cu1fubowplvwk" path="res://assets/trees/meshes/tree05.tres" id="mesh_13"]
+[ext_resource type="ArrayMesh" uid="uid://d0hlkmpsqqp44" path="res://assets/trees/meshes/tree06.tres" id="mesh_14"]
+[ext_resource type="ArrayMesh" uid="uid://b03adv3q3pgxt" path="res://assets/trees/meshes/tree07.tres" id="mesh_15"]
+[ext_resource type="ArrayMesh" uid="uid://g5c8yo8w1nte" path="res://assets/trees/meshes/tree08.tres" id="mesh_16"]
+[ext_resource type="ArrayMesh" uid="uid://dfteg7owxnmif" path="res://assets/trees/meshes/tree09.tres" id="mesh_17"]
+[ext_resource type="ArrayMesh" uid="uid://lr0jgiwvnksw" path="res://assets/trees/meshes/tree10.tres" id="mesh_18"]
+[ext_resource type="ArrayMesh" uid="uid://nhjphwclankf" path="res://assets/trees/meshes/tree11.tres" id="mesh_19"]
+[ext_resource type="ArrayMesh" uid="uid://dl4uoxlqbm036" path="res://assets/trees/meshes/tree12.tres" id="mesh_20"]
+[ext_resource type="ArrayMesh" uid="uid://b3ctowlglff56" path="res://assets/trees/meshes/tree13.tres" id="mesh_21"]
+[ext_resource type="ArrayMesh" uid="uid://betjbv4h2m1so" path="res://assets/trees/meshes/tree14.tres" id="mesh_22"]
+[ext_resource type="ArrayMesh" uid="uid://bkbrjc6df43e5" path="res://assets/trees/meshes/tree15.tres" id="mesh_23"]
+[ext_resource type="ArrayMesh" uid="uid://djk71qobxx5o7" path="res://assets/trees/meshes/tree16.tres" id="mesh_24"]
+[ext_resource type="ArrayMesh" uid="uid://css6yoydiufqo" path="res://assets/trees/meshes/tree17.tres" id="mesh_25"]
+[ext_resource type="ArrayMesh" uid="uid://dgg6m6f60rysx" path="res://assets/trees/meshes/tree18.tres" id="mesh_26"]
+[ext_resource type="ArrayMesh" uid="uid://b3w7jkvqb4q14" path="res://assets/trees/meshes/tree19.tres" id="mesh_27"]
+[ext_resource type="ArrayMesh" uid="uid://do3obkhugxxkt" path="res://assets/trees/meshes/tree20.tres" id="mesh_28"]
+[ext_resource type="ArrayMesh" uid="uid://ccqxmc5c3u8pj" path="res://assets/trees/meshes/tree21.tres" id="mesh_29"]
+[ext_resource type="ArrayMesh" uid="uid://dkmm2ibi4jps3" path="res://assets/trees/meshes/tree22.tres" id="mesh_30"]
+[ext_resource type="ArrayMesh" uid="uid://ci727fehq5ljw" path="res://assets/trees/meshes/tree23.tres" id="mesh_31"]
+[ext_resource type="ArrayMesh" uid="uid://br5cr6l0yycui" path="res://assets/trees/meshes/tree24.tres" id="mesh_32"]
+[ext_resource type="ArrayMesh" uid="uid://ceh765ic3ch0m" path="res://assets/trees/meshes/tree25.tres" id="mesh_33"]
+[ext_resource type="ArrayMesh" uid="uid://c2i7skn2cubyb" path="res://assets/trees/meshes/tree26.tres" id="mesh_34"]
+[ext_resource type="ArrayMesh" uid="uid://dfv0w5n0jjxhd" path="res://assets/trees/meshes/tree27.tres" id="mesh_35"]
+[ext_resource type="ArrayMesh" uid="uid://lb6v78ba3csw" path="res://assets/trees/meshes/tree28.tres" id="mesh_36"]
+[ext_resource type="ArrayMesh" uid="uid://cpi5hkbues75b" path="res://assets/trees/meshes/tree29.tres" id="mesh_37"]
+[ext_resource type="ArrayMesh" uid="uid://cyy8q6dqlh5g3" path="res://assets/trees/meshes/tree30.tres" id="mesh_38"]
+[ext_resource type="ArrayMesh" uid="uid://glg0kqhe1v1l" path="res://assets/trees/meshes/tree31.tres" id="mesh_39"]
+[ext_resource type="ArrayMesh" uid="uid://dxiuypeubdq5i" path="res://assets/trees/meshes/tree32.tres" id="mesh_40"]
+[ext_resource type="ArrayMesh" uid="uid://c0sv6o55lq5os" path="res://assets/trees/meshes/tree33.tres" id="mesh_41"]
+[ext_resource type="ArrayMesh" uid="uid://dx387h60r0rel" path="res://assets/trees/meshes/tree34.tres" id="mesh_42"]
+[ext_resource type="ArrayMesh" uid="uid://cln35bffrewb1" path="res://assets/trees/meshes/tree35.tres" id="mesh_43"]
+[ext_resource type="ArrayMesh" uid="uid://bdm1p4r1eg6g8" path="res://assets/trees/meshes/tree36.tres" id="mesh_44"]
+
+[node name="Palette" type="Node3D"]
+visible = false
+
+[node name="Bush01" type="MeshInstance3D" parent="."]
+visible = false
+mesh = ExtResource("mesh_1")
+
+[node name="Bush02" type="MeshInstance3D" parent="."]
+visible = false
+mesh = ExtResource("mesh_2")
+
+[node name="Bush03" type="MeshInstance3D" parent="."]
+visible = false
+mesh = ExtResource("mesh_3")
+
+[node name="Bush04" type="MeshInstance3D" parent="."]
+visible = false
+mesh = ExtResource("mesh_4")
+
+[node name="Bush05" type="MeshInstance3D" parent="."]
+visible = false
+mesh = ExtResource("mesh_5")
+
+[node name="Bush06" type="MeshInstance3D" parent="."]
+visible = false
+mesh = ExtResource("mesh_6")
+
+[node name="Bush07" type="MeshInstance3D" parent="."]
+visible = false
+mesh = ExtResource("mesh_7")
+
+[node name="Bush08" type="MeshInstance3D" parent="."]
+visible = false
+mesh = ExtResource("mesh_8")
+
+[node name="Tree01" type="MeshInstance3D" parent="."]
+visible = false
+mesh = ExtResource("mesh_9")
+
+[node name="Tree02" type="MeshInstance3D" parent="."]
+visible = false
+mesh = ExtResource("mesh_10")
+
+[node name="Tree03" type="MeshInstance3D" parent="."]
+visible = false
+mesh = ExtResource("mesh_11")
+
+[node name="Tree04" type="MeshInstance3D" parent="."]
+visible = false
+mesh = ExtResource("mesh_12")
+
+[node name="Tree05" type="MeshInstance3D" parent="."]
+visible = false
+mesh = ExtResource("mesh_13")
+
+[node name="Tree06" type="MeshInstance3D" parent="."]
+visible = false
+mesh = ExtResource("mesh_14")
+
+[node name="Tree07" type="MeshInstance3D" parent="."]
+visible = false
+mesh = ExtResource("mesh_15")
+
+[node name="Tree08" type="MeshInstance3D" parent="."]
+visible = false
+mesh = ExtResource("mesh_16")
+
+[node name="Tree09" type="MeshInstance3D" parent="."]
+visible = false
+mesh = ExtResource("mesh_17")
+
+[node name="Tree10" type="MeshInstance3D" parent="."]
+visible = false
+mesh = ExtResource("mesh_18")
+
+[node name="Tree11" type="MeshInstance3D" parent="."]
+visible = false
+mesh = ExtResource("mesh_19")
+
+[node name="Tree12" type="MeshInstance3D" parent="."]
+visible = false
+mesh = ExtResource("mesh_20")
+
+[node name="Tree13" type="MeshInstance3D" parent="."]
+visible = false
+mesh = ExtResource("mesh_21")
+
+[node name="Tree14" type="MeshInstance3D" parent="."]
+visible = false
+mesh = ExtResource("mesh_22")
+
+[node name="Tree15" type="MeshInstance3D" parent="."]
+visible = false
+mesh = ExtResource("mesh_23")
+
+[node name="Tree16" type="MeshInstance3D" parent="."]
+visible = false
+mesh = ExtResource("mesh_24")
+
+[node name="Tree17" type="MeshInstance3D" parent="."]
+visible = false
+mesh = ExtResource("mesh_25")
+
+[node name="Tree18" type="MeshInstance3D" parent="."]
+visible = false
+mesh = ExtResource("mesh_26")
+
+[node name="Tree19" type="MeshInstance3D" parent="."]
+visible = false
+mesh = ExtResource("mesh_27")
+
+[node name="Tree20" type="MeshInstance3D" parent="."]
+visible = false
+mesh = ExtResource("mesh_28")
+
+[node name="Tree21" type="MeshInstance3D" parent="."]
+visible = false
+mesh = ExtResource("mesh_29")
+
+[node name="Tree22" type="MeshInstance3D" parent="."]
+visible = false
+mesh = ExtResource("mesh_30")
+
+[node name="Tree23" type="MeshInstance3D" parent="."]
+visible = false
+mesh = ExtResource("mesh_31")
+
+[node name="Tree24" type="MeshInstance3D" parent="."]
+visible = false
+mesh = ExtResource("mesh_32")
+
+[node name="Tree25" type="MeshInstance3D" parent="."]
+visible = false
+mesh = ExtResource("mesh_33")
+
+[node name="Tree26" type="MeshInstance3D" parent="."]
+visible = false
+mesh = ExtResource("mesh_34")
+
+[node name="Tree27" type="MeshInstance3D" parent="."]
+visible = false
+mesh = ExtResource("mesh_35")
+
+[node name="Tree28" type="MeshInstance3D" parent="."]
+visible = false
+mesh = ExtResource("mesh_36")
+
+[node name="Tree29" type="MeshInstance3D" parent="."]
+visible = false
+mesh = ExtResource("mesh_37")
+
+[node name="Tree30" type="MeshInstance3D" parent="."]
+visible = false
+mesh = ExtResource("mesh_38")
+
+[node name="Tree31" type="MeshInstance3D" parent="."]
+visible = false
+mesh = ExtResource("mesh_39")
+
+[node name="Tree32" type="MeshInstance3D" parent="."]
+visible = false
+mesh = ExtResource("mesh_40")
+
+[node name="Tree33" type="MeshInstance3D" parent="."]
+visible = false
+mesh = ExtResource("mesh_41")
+
+[node name="Tree34" type="MeshInstance3D" parent="."]
+visible = false
+mesh = ExtResource("mesh_42")
+
+[node name="Tree35" type="MeshInstance3D" parent="."]
+visible = false
+mesh = ExtResource("mesh_43")
+
+[node name="Tree36" type="MeshInstance3D" parent="."]
+visible = false
+mesh = ExtResource("mesh_44")

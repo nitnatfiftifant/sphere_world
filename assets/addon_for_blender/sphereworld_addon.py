@@ -1,14 +1,14 @@
 bl_info = {
     "name": "SphereWorld",
     "author": "SphereWorld",
-    "version": (1, 2, 2),
+    "version": (1, 3, 2),
     "blender": (4, 5, 0),
     "location": "View3D > Sidebar > SphereWorld",
-    "description": "Planet geometry, Surface IDs, Scatter export channels, analysis and export preparation",
+    "description": "Single SphereWorld add-on: Surface IDs, Scatter tags, collision copies and Godot export",
     "category": "3D View",
 }
 
-"""SphereWorld 1.2.1
+"""SphereWorld 1.3.2
 
 The Blender mesh is the source of truth. This addon does not unfold geometry,
 rebuild topology, or restrict the world to a cube-sphere layout.
@@ -62,7 +62,25 @@ from bpy.props import (
 WORLD_ROOT_FLAG = "swp_is_world_root"
 WORLD_MEMBER_FLAG = "swp_world_member"
 EXCLUDE_AREA_FLAG = "swp_exclude_from_area"
-COLLISION_SUFFIX = "-col"
+# Godot's -colonly converts the helper mesh into collision and removes its visual
+# mesh on import. Keep recognizing -col for projects that already contain copies
+# created by SphereWorld 1.3.0/1.3.1.
+COLLISION_SUFFIX = "-colonly"
+LEGACY_COLLISION_SUFFIX = "-col"
+COLLISION_SUFFIXES = (COLLISION_SUFFIX, LEGACY_COLLISION_SUFFIX)
+
+
+def _collision_suffix_for_name(name):
+    """Return the recognized collision suffix at the end of an object name."""
+    lowered = str(name).lower()
+    for suffix in COLLISION_SUFFIXES:  # longest suffix first
+        if lowered.endswith(suffix):
+            return suffix
+    return None
+
+
+def _is_collision_helper_name(name):
+    return _collision_suffix_for_name(name) is not None
 
 BIOME_UV_NAME = "SW_BiomePalette"
 AUTHORING_UV_NAME = "SW_AuthoringUV"
@@ -71,6 +89,10 @@ SCATTER_RUNTIME_UV0_NAME = "SW_ScatterRuntime0"
 SCATTER_RUNTIME_UV1_NAME = "SW_ScatterRuntime1"
 SCATTER_WORD_ATTRIBUTE_NAMES = tuple(f"SW_ScatterMask{index}" for index in range(4))
 SCATTER_WORD_MAX = 65535
+SCATTER_TAG_COUNT = 64
+SCATTER_WORD_BITS = 16
+SCATTER_PREVIEW_ATTRIBUTE = "SW_ScatterPreview"
+SCATTER_SETTINGS_BACKUP_KEY = "swp_scatter_settings_backup_v1"
 BIOME_PREVIEW_ATTRIBUTE = "SW_BiomePreview"
 SURFACE_ID_ATTRIBUTE = "SW_SurfaceID"
 SURFACE_ID_PREVIEW_ATTRIBUTE = "SW_SurfaceIDPreview"
@@ -135,24 +157,63 @@ def _is_world_root(obj):
     return obj is not None and bool(obj.get(WORLD_ROOT_FLAG, False))
 
 
+def _iter_root_collections(root):
+    """Yield every collection linked to a world root and its nested collections."""
+    stack = list(getattr(root, "users_collection", ()))
+    visited = set()
+    while stack:
+        collection = stack.pop()
+        if collection is None:
+            continue
+        key = collection.name_full
+        if key in visited:
+            continue
+        visited.add(key)
+        yield collection
+        stack.extend(list(collection.children))
+
+
 def find_world_root_from_object(obj):
+    """Resolve a SphereWorld through parenting, collection ownership or one-root fallback."""
     current = obj
     visited = set()
-    while current is not None and current.name not in visited:
-        visited.add(current.name)
+    while current is not None and current.name_full not in visited:
+        visited.add(current.name_full)
         if _is_world_root(current):
             return current
         current = current.parent
-    return None
+
+    if obj is None:
+        return None
+
+    scene = bpy.context.scene
+    roots = [candidate for candidate in scene.objects if _is_world_root(candidate)] if scene else []
+    object_collections = {collection.name_full for collection in getattr(obj, "users_collection", ())}
+    matches = []
+    if object_collections:
+        for candidate in roots:
+            if any(collection.name_full in object_collections for collection in _iter_root_collections(candidate)):
+                matches.append(candidate)
+    if len(matches) == 1:
+        return matches[0]
+    return roots[0] if len(roots) == 1 else None
+
+
+def find_world_root_for_object_context(obj, context):
+    root = find_world_root_from_object(obj) if obj is not None else None
+    if root is not None:
+        return root
+    selected_roots = [candidate for candidate in getattr(context, "selected_objects", ()) if _is_world_root(candidate)]
+    return selected_roots[0] if len(selected_roots) == 1 else None
 
 
 def find_world_root(context):
     active = context.active_object
-    root = find_world_root_from_object(active) if active else None
+    root = find_world_root_for_object_context(active, context) if active else None
     if root is not None:
         return root
     for selected in getattr(context, "selected_objects", []):
-        root = find_world_root_from_object(selected)
+        root = find_world_root_for_object_context(selected, context)
         if root is not None:
             return root
     roots = [obj for obj in context.scene.objects if _is_world_root(obj)]
@@ -167,20 +228,13 @@ def iter_descendants(root):
         stack.extend(obj.children)
 
 
-def get_world_mesh_objects(root):
-    """Collect world geometry consistently for every export channel.
-
-    Prefer parent/collection ownership. When the current scene has exactly one
-    SphereWorld root, also include unparented meshes in that scene; this is the
-    supported layout for worlds whose geometry is organized in separate
-    collections. Collision helper meshes ending in -col are never exported as
-    surface/scatter source geometry.
-    """
+def get_world_mesh_candidates(root):
+    """Collect all mesh objects belonging to a world, including collision helpers."""
     scene = bpy.context.scene
     result = {}
 
     def add_mesh(obj):
-        if obj is not None and obj.type == "MESH" and not obj.name.lower().endswith(COLLISION_SUFFIX):
+        if obj is not None and obj.type == "MESH":
             result[obj.name_full] = obj
 
     for obj in iter_descendants(root):
@@ -205,6 +259,16 @@ def get_world_mesh_objects(root):
             add_mesh(obj)
 
     return list(result.values())
+
+
+def get_world_mesh_objects(root):
+    """Return render/source meshes used for Surface, Scatter, and area analysis."""
+    return [obj for obj in get_world_mesh_candidates(root) if not _is_collision_helper_name(obj.name)]
+
+
+def get_world_collision_mesh_objects(root):
+    """Return collision helper meshes that must accompany source meshes in GLB export."""
+    return [obj for obj in get_world_mesh_candidates(root) if _is_collision_helper_name(obj.name)]
 
 
 def get_world_settings(root):
@@ -289,6 +353,14 @@ def _reorder_uv_layers_for_godot(mesh, first_names):
             active_render_name = layer.name
         snapshots.append((layer.name, values))
 
+    expected_corners = len(mesh.loops)
+    invalid_layers = [name for name, values in snapshots if len(values) != expected_corners]
+    if invalid_layers:
+        raise RuntimeError(
+            "Export preparation stopped before modifying UV layers: invalid corner counts in "
+            + ", ".join(invalid_layers)
+        )
+
     by_name = {name: values for name, values in snapshots}
     ordered_names = []
     for name in first_names:
@@ -331,45 +403,6 @@ def _reorder_uv_layers_for_godot(mesh, first_names):
             mesh.uv_layers.active = biome_layer
         except Exception:
             pass
-
-
-def _prepare_runtime_surface_uv(mesh):
-    """Encode primary/target Surface IDs into Godot UV2, preserving UV0."""
-    surface_ids = _ensure_mesh_int_attribute(mesh, SURFACE_ID_ATTRIBUTE, "FACE", 0)
-    target_ids = _ensure_mesh_int_attribute(mesh, SURFACE_TARGET_ATTRIBUTE, "FACE", 0)
-    if len(surface_ids.data) != len(mesh.polygons) or len(target_ids.data) != len(mesh.polygons):
-        raise RuntimeError(f"Surface ID data is invalid on {mesh.name}.")
-
-    uv0 = None
-    for layer in mesh.uv_layers:
-        if layer.name not in {BIOME_UV_NAME, SURFACE_RUNTIME_UV_NAME}:
-            uv0 = layer
-            break
-    if uv0 is None:
-        uv0 = mesh.uv_layers.get(BIOME_UV_NAME)
-    if uv0 is None:
-        uv0 = mesh.uv_layers.new(name="SW_AuthoringUV")
-
-    runtime_uv = mesh.uv_layers.get(SURFACE_RUNTIME_UV_NAME)
-    if runtime_uv is not None and len(runtime_uv.data) != len(mesh.loops):
-        mesh.uv_layers.remove(runtime_uv)
-        runtime_uv = None
-    if runtime_uv is None:
-        runtime_uv = mesh.uv_layers.new(name=SURFACE_RUNTIME_UV_NAME)
-
-    for polygon in mesh.polygons:
-        source_id = max(0, min(SURFACE_LIMIT - 1, int(surface_ids.data[polygon.index].value)))
-        target_id = max(0, min(SURFACE_LIMIT - 1, int(target_ids.data[polygon.index].value)))
-        encoded = ((source_id + 0.5) / float(SURFACE_LIMIT),
-                   (target_id + 0.5) / float(SURFACE_LIMIT))
-        for loop_index in polygon.loop_indices:
-            runtime_uv.data[loop_index].uv = encoded
-
-    uv0_name = uv0.name
-    _reorder_uv_layers_for_godot(mesh, (uv0_name, SURFACE_RUNTIME_UV_NAME))
-    _set_active_uv_layer(mesh, uv0_name)
-    mesh["swp_surface_runtime_uv_version"] = SURFACE_RUNTIME_VERSION
-    mesh.update()
 
 
 def _enable_vertex_color_view(context):
@@ -947,7 +980,7 @@ def _object_should_be_analyzed(obj):
         return False
     if bool(obj.get(EXCLUDE_AREA_FLAG, False)) or bool(getattr(obj, "swp_exclude_from_area", False)):
         return False
-    if obj.name.lower().endswith(COLLISION_SUFFIX):
+    if _is_collision_helper_name(obj.name):
         return False
     return True
 
@@ -974,7 +1007,7 @@ def analyze_world_geometry(context, root):
     excluded_collision = excluded_flagged = 0
 
     for source_obj in get_world_mesh_objects(root):
-        if source_obj.name.lower().endswith(COLLISION_SUFFIX):
+        if _is_collision_helper_name(source_obj.name):
             excluded_collision += 1
             continue
         if bool(source_obj.get(EXCLUDE_AREA_FLAG, False)) or bool(getattr(source_obj, "swp_exclude_from_area", False)):
@@ -1039,7 +1072,7 @@ def analyze_world_geometry(context, root):
         "This is geometric surface area, not the area of a 2D projection.",
     ]
     if excluded_collision:
-        notes.append(f"Excluded {excluded_collision} mesh(es) tagged with {COLLISION_SUFFIX}.")
+        notes.append(f"Excluded {excluded_collision} collision helper mesh(es) (-colonly / legacy -col).")
     if excluded_flagged:
         notes.append(f"Excluded {excluded_flagged} mesh(es) marked to be excluded from analysis.")
 
@@ -1634,7 +1667,7 @@ class SWP_OT_AssignBiome(bpy.types.Operator):
     @classmethod
     def poll(cls, context):
         obj = context.active_object
-        return obj is not None and obj.type == "MESH" and find_world_root_from_object(obj) is not None and context.mode in {"OBJECT", "EDIT_MESH"}
+        return obj is not None and obj.type == "MESH" and find_world_root_for_object_context(obj, context) is not None and context.mode in {"OBJECT", "EDIT_MESH"}
 
     def execute(self, context):
         obj = context.active_object
@@ -1685,7 +1718,7 @@ class SWP_OT_AssignBiomeTransition(bpy.types.Operator):
     @classmethod
     def poll(cls, context):
         obj = context.active_object
-        return obj is not None and obj.type == "MESH" and context.mode == "EDIT_MESH" and find_world_root_from_object(obj) is not None
+        return obj is not None and obj.type == "MESH" and context.mode == "EDIT_MESH" and find_world_root_for_object_context(obj, context) is not None
 
     def execute(self, context):
         obj = context.active_object
@@ -1772,7 +1805,7 @@ class SWP_OT_SelectBiomeFaces(bpy.types.Operator):
     @classmethod
     def poll(cls, context):
         obj = context.active_object
-        return obj is not None and obj.type == "MESH" and context.mode == "EDIT_MESH" and find_world_root_from_object(obj) is not None
+        return obj is not None and obj.type == "MESH" and context.mode == "EDIT_MESH" and find_world_root_for_object_context(obj, context) is not None
 
     def execute(self, context):
         obj = context.active_object
@@ -1821,7 +1854,7 @@ class SWP_OT_AssignSurfaceID(bpy.types.Operator):
     @classmethod
     def poll(cls, context):
         obj = context.active_object
-        return obj is not None and obj.type == "MESH" and find_world_root_from_object(obj) is not None and context.mode in {"OBJECT", "EDIT_MESH"}
+        return obj is not None and obj.type == "MESH" and find_world_root_for_object_context(obj, context) is not None and context.mode in {"OBJECT", "EDIT_MESH"}
 
     def execute(self, context):
         obj = context.active_object
@@ -1859,7 +1892,7 @@ class SWP_OT_ApplySurfaceTint(bpy.types.Operator):
     @classmethod
     def poll(cls, context):
         obj = context.active_object
-        return obj is not None and obj.type == "MESH" and find_world_root_from_object(obj) is not None and context.mode in {"OBJECT", "EDIT_MESH"}
+        return obj is not None and obj.type == "MESH" and find_world_root_for_object_context(obj, context) is not None and context.mode in {"OBJECT", "EDIT_MESH"}
 
     def execute(self, context):
         obj = context.active_object
@@ -1896,7 +1929,7 @@ class SWP_OT_ShowColorAttribute(bpy.types.Operator):
     @classmethod
     def poll(cls, context):
         obj = context.active_object
-        return obj is not None and obj.type == "MESH" and find_world_root_from_object(obj) is not None
+        return obj is not None and obj.type == "MESH" and find_world_root_for_object_context(obj, context) is not None
 
     def execute(self, context):
         obj = context.active_object
@@ -1942,7 +1975,7 @@ class SWP_OT_PaintSurfaceMask(bpy.types.Operator):
     @classmethod
     def poll(cls, context):
         obj = context.active_object
-        return context.mode == "OBJECT" and obj is not None and obj.type == "MESH" and find_world_root_from_object(obj) is not None
+        return context.mode == "OBJECT" and obj is not None and obj.type == "MESH" and find_world_root_for_object_context(obj, context) is not None
 
     def execute(self, context):
         try:
@@ -1974,7 +2007,11 @@ class SWP_OT_PrepareExport(bpy.types.Operator):
         settings = get_world_settings(root)
         meshes = get_world_mesh_objects(root)
         if not meshes:
-            self.report({"ERROR"}, "World has no mesh objects")
+            collision_only = get_world_collision_mesh_objects(root)
+            if collision_only:
+                self.report({"ERROR"}, "No render/source meshes found. The only world mesh(es) are marked -colonly or legacy -col. Restore the render/source mesh name if it was marked accidentally; create collision geometry with 'Create -colonly Collision Copy'.")
+            else:
+                self.report({"ERROR"}, "No exportable world meshes found. Check the SphereWorld root, object parenting and linked collections.")
             return {"CANCELLED"}
         try:
             _migrate_legacy_biome_uv(root, settings)
@@ -1993,38 +2030,125 @@ class SWP_OT_PrepareExport(bpy.types.Operator):
         except Exception as exc:
             self.report({"ERROR"}, f"Export preparation failed: {exc}")
             return {"CANCELLED"}
-        _select_only(context, meshes, meshes[0])
-        self.report({"INFO"}, f"Prepared {len(meshes)} mesh(es): UV0=authoring, UV1=Surface IDs, UV2-3=Scatter masks, COLOR0=legacy surface mask.")
+        collision_meshes = get_world_collision_mesh_objects(root)
+        export_objects = meshes + collision_meshes
+        _select_only(context, export_objects, meshes[0])
+        self.report({"INFO"}, f"Prepared {len(meshes)} source mesh(es); selected {len(collision_meshes)} collision helper(s) too for GLB export.")
         return {"FINISHED"}
 
 
 class SWP_OT_AddCollisionSuffix(bpy.types.Operator):
     bl_idname = "swp.add_collision_suffix"
-    bl_label = "Add -col Suffix"
+    bl_label = "Create -colonly Collision Copy"
+    bl_description = "Create a separate collision-only mesh copy. Godot removes its visual mesh on import; the original stays visible."
     bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context):
-        changed = 0
+        sources = [
+            obj for obj in context.selected_objects
+            if obj.type == "MESH" and not _is_collision_helper_name(obj.name)
+        ]
+        if not sources:
+            self.report({"WARNING"}, "Select one or more render meshes without a collision suffix.")
+            return {"CANCELLED"}
+
+        created = []
+        try:
+            for source in sources:
+                base_name = source.name
+                candidate = f"{base_name}{COLLISION_SUFFIX}"
+                suffix_index = 1
+                while bpy.data.objects.get(candidate) is not None:
+                    candidate = f"{base_name}_{suffix_index:03d}{COLLISION_SUFFIX}"
+                    suffix_index += 1
+
+                collision_obj = source.copy()
+                collision_obj.data = source.data.copy()
+                collision_obj.name = candidate
+                collision_obj.data.name = f"{candidate}_Mesh"
+                collision_obj["swp_collision_copy"] = True
+                collision_obj["swp_collision_source"] = source.name_full
+                collision_obj["swp_collision_suffix_version"] = 2
+                created.append(collision_obj)
+
+                source_world = source.matrix_world.copy()
+                linked_collections = list(source.users_collection)
+                if not linked_collections:
+                    raise RuntimeError(f"{source.name}: source mesh has no collection to link the collision copy.")
+                for collection in linked_collections:
+                    collection.objects.link(collision_obj)
+                collision_obj.parent = source.parent
+                collision_obj.matrix_world = source_world
+        except Exception as exc:
+            # Roll back only copies created by this invocation; source objects and meshes are untouched.
+            for duplicate in created:
+                mesh_data = duplicate.data if duplicate.type == "MESH" else None
+                bpy.data.objects.remove(duplicate, do_unlink=True)
+                if mesh_data is not None and mesh_data.users == 0:
+                    bpy.data.meshes.remove(mesh_data)
+            self.report({"ERROR"}, f"Could not create collision copies: {exc}")
+            return {"CANCELLED"}
+
+        _select_only(context, created, created[0])
+        self.report({"INFO"}, f"Created {len(created)} separate -colonly collision-only copy/copies. Original meshes remain unchanged.")
+        return {"FINISHED"}
+
+
+class SWP_OT_ConvertLegacyCollisionSuffix(bpy.types.Operator):
+    bl_idname = "swp.convert_legacy_collision_suffix"
+    bl_label = "Convert Legacy -col Copies"
+    bl_description = "Rename selected SphereWorld collision copies from -col to -colonly; skips unmarked objects to protect original meshes."
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        converted = 0
+        skipped_unmarked = 0
         for obj in context.selected_objects:
-            if obj.type == "MESH" and not obj.name.lower().endswith(COLLISION_SUFFIX):
-                obj.name = f"{obj.name}{COLLISION_SUFFIX}"
-                changed += 1
-        self.report({"INFO"}, f"Tagged {changed} mesh(es) as collision geometry")
+            if obj.type != "MESH" or _collision_suffix_for_name(obj.name) != LEGACY_COLLISION_SUFFIX:
+                continue
+            # 1.3.1 collision duplicates carry this flag. Older objects without it
+            # may actually be the original source mesh renamed by the old tool.
+            if not bool(obj.get("swp_collision_copy", False)):
+                skipped_unmarked += 1
+                continue
+
+            base_name = obj.name[:-len(LEGACY_COLLISION_SUFFIX)]
+            candidate = f"{base_name}{COLLISION_SUFFIX}"
+            suffix_index = 1
+            while bpy.data.objects.get(candidate) not in (None, obj):
+                candidate = f"{base_name}_{suffix_index:03d}{COLLISION_SUFFIX}"
+                suffix_index += 1
+            obj.name = candidate
+            obj["swp_collision_suffix_version"] = 2
+            converted += 1
+
+        if converted and skipped_unmarked:
+            self.report({"WARNING"}, f"Converted {converted} copy/copies. Skipped {skipped_unmarked} unmarked -col mesh(es) because they may be original source meshes.")
+        elif converted:
+            self.report({"INFO"}, f"Converted {converted} legacy collision copy/copies to -colonly.")
+        elif skipped_unmarked:
+            self.report({"WARNING"}, f"Skipped {skipped_unmarked} unmarked -col mesh(es). Confirm they are copies before renaming them.")
+        else:
+            self.report({"INFO"}, "No selected legacy -col collision copies found.")
         return {"FINISHED"}
 
 
 class SWP_OT_RemoveCollisionSuffix(bpy.types.Operator):
     bl_idname = "swp.remove_collision_suffix"
-    bl_label = "Remove -col Suffix"
+    bl_label = "Remove Collision Suffix"
+    bl_description = "Remove -colonly or legacy -col from selected objects; does not delete them."
     bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context):
         changed = 0
         for obj in context.selected_objects:
-            if obj.type == "MESH" and obj.name.lower().endswith(COLLISION_SUFFIX):
-                obj.name = obj.name[:-len(COLLISION_SUFFIX)]
+            if obj.type != "MESH":
+                continue
+            suffix = _collision_suffix_for_name(obj.name)
+            if suffix is not None:
+                obj.name = obj.name[:-len(suffix)]
                 changed += 1
-        self.report({"INFO"}, f"Removed collision tag from {changed} mesh(es)")
+        self.report({"INFO"}, f"Removed collision suffix from {changed} mesh(es)")
         return {"FINISHED"}
 
 
@@ -2183,8 +2307,9 @@ class SWP_PT_MainPanel(bpy.types.Panel):
         export_box.label(text="Godot Export Utilities", icon="EXPORT")
         export_box.operator("swp.prepare_export", text="Prepare for Godot Export", icon="EXPORT")
         row = export_box.row(align=True)
-        row.operator("swp.add_collision_suffix", text="Add -col")
-        row.operator("swp.remove_collision_suffix", text="Remove -col")
+        row.operator("swp.add_collision_suffix", text="Create -colonly Copy")
+        row.operator("swp.remove_collision_suffix", text="Remove Collision Suffix")
+        export_box.operator("swp.convert_legacy_collision_suffix", text="Convert Selected Legacy -col Copies")
         export_box.label(text="UV0 = authoring; UV1 = Surface IDs; UV2-3 = Scatter masks; COLOR0 = legacy RGBA masks.")
 
         if context.mode != "OBJECT":
@@ -2639,7 +2764,7 @@ class SWP_OT_AssignSurfaceMaterial(bpy.types.Operator):
     @classmethod
     def poll(cls, context):
         obj = context.active_object
-        return obj is not None and obj.type == "MESH" and find_world_root_from_object(obj) is not None and context.mode in {"OBJECT", "EDIT_MESH"}
+        return obj is not None and obj.type == "MESH" and find_world_root_for_object_context(obj, context) is not None and context.mode in {"OBJECT", "EDIT_MESH"}
 
     def execute(self, context):
         obj = context.active_object
@@ -2693,7 +2818,7 @@ class SWP_OT_GenerateSurfaceTransitions(bpy.types.Operator):
     @classmethod
     def poll(cls, context):
         obj = context.active_object
-        return obj is not None and obj.type == "MESH" and context.mode == "OBJECT" and find_world_root_from_object(obj) is not None
+        return obj is not None and obj.type == "MESH" and context.mode == "OBJECT" and find_world_root_for_object_context(obj, context) is not None
 
     def execute(self, context):
         obj = context.active_object
@@ -2724,7 +2849,7 @@ class SWP_OT_ClearSurfaceTransitions(bpy.types.Operator):
     @classmethod
     def poll(cls, context):
         obj = context.active_object
-        return obj is not None and obj.type == "MESH" and context.mode == "OBJECT" and find_world_root_from_object(obj) is not None
+        return obj is not None and obj.type == "MESH" and context.mode == "OBJECT" and find_world_root_for_object_context(obj, context) is not None
 
     def execute(self, context):
         obj = context.active_object
@@ -2782,7 +2907,7 @@ class SWP_OT_PaintSurfaceBlend(bpy.types.Operator):
     @classmethod
     def poll(cls, context):
         obj = context.active_object
-        return obj is not None and obj.type == "MESH" and context.mode == "OBJECT" and find_world_root_from_object(obj) is not None
+        return obj is not None and obj.type == "MESH" and context.mode == "OBJECT" and find_world_root_for_object_context(obj, context) is not None
 
     def execute(self, context):
         obj = context.active_object
@@ -2814,8 +2939,19 @@ class SWP_OT_PrepareSurfaceExport(bpy.types.Operator):
         settings = get_world_settings(root)
         meshes = get_world_mesh_objects(root)
         if not meshes:
-            self.report({"ERROR"}, "World has no mesh objects")
+            collision_only = get_world_collision_mesh_objects(root)
+            if collision_only:
+                self.report({"ERROR"}, "No surface source mesh found: the world mesh is marked -colonly or legacy -col. Select the render/source mesh and use 'Remove Collision Suffix' only if it was marked accidentally.")
+            else:
+                self.report({"ERROR"}, "No exportable world meshes found. Check the SphereWorld root and linked collections.")
             return {"CANCELLED"}
+        if settings is None:
+            try:
+                _initialize_world_settings(root)
+                settings = get_world_settings(root)
+            except Exception as exc:
+                self.report({"ERROR"}, f"Could not initialize SphereWorld settings: {exc}")
+                return {"CANCELLED"}
         try:
             _ensure_surface_library(settings)
             for obj in meshes:
@@ -2828,8 +2964,10 @@ class SWP_OT_PrepareSurfaceExport(bpy.types.Operator):
         except Exception as exc:
             self.report({"ERROR"}, f"Surface export preparation failed: {exc}")
             return {"CANCELLED"}
-        _select_only(context, meshes, meshes[0])
-        self.report({"INFO"}, f"Prepared {len(meshes)} mesh(es): UV0=authoring, UV1=Surface IDs, UV2-3=Scatter masks, COLOR0=Surface blend")
+        collision_meshes = get_world_collision_mesh_objects(root)
+        export_objects = meshes + collision_meshes
+        _select_only(context, export_objects, meshes[0])
+        self.report({"INFO"}, f"Prepared {len(meshes)} source mesh(es); selected {len(collision_meshes)} collision helper(s) too for GLB export.")
         return {"FINISHED"}
 
 
@@ -2909,9 +3047,11 @@ class SWP_PT_SurfaceWorkflowPanel(bpy.types.Panel):
         export.label(text="4. Godot Export", icon="EXPORT")
         export.operator("swp.prepare_surface_export", text="Prepare for Godot Export", icon="EXPORT")
         row = export.row(align=True)
-        row.operator("swp.add_collision_suffix", text="Add -col")
-        row.operator("swp.remove_collision_suffix", text="Remove -col")
+        row.operator("swp.add_collision_suffix", text="Create -colonly Copy")
+        row.operator("swp.remove_collision_suffix", text="Remove Collision Suffix")
+        export.operator("swp.convert_legacy_collision_suffix", text="Convert Selected Legacy -col Copies")
         export.label(text="UV0 = authoring; UV1 = Surface IDs; UV2-3 = Scatter masks; COLOR0 = blend weight.")
+        export.label(text="-colonly copies stay selected for GLB export; Godot converts them to collision only.", icon="INFO")
         export.label(text="glTF export: Vertex Colors = Active (SW_SurfaceBlend -> COLOR0).", icon="INFO")
 
         analysis = layout.box()
@@ -2924,7 +3064,447 @@ class SWP_PT_SurfaceWorkflowPanel(bpy.types.Panel):
         analysis.operator("swp.show_analysis_report", text="Write Analysis Report", icon="TEXT")
 
 
+
+# -----------------------------------------------------------------------------
+# SCATTER TAG WORKFLOW (INTEGRATED; NO SECOND ADD-ON DEPENDENCY)
+# -----------------------------------------------------------------------------
+
+
+def _ensure_scatter_tag_library(settings):
+    while len(settings.tags) < SCATTER_TAG_COUNT:
+        index = len(settings.tags)
+        hue = (index * 0.618033988749895) % 1.0
+        color = colorsys.hsv_to_rgb(hue, 0.58, 0.92)
+        entry = settings.tags.add()
+        entry.name = f"Scatter {index:02d}"
+        entry.color = (color[0], color[1], color[2], 1.0)
+    return settings.tags
+
+
+def _backup_scatter_settings_for_root(root, settings=None):
+    """Persist one world's Scatter library as a plain Object custom property."""
+    if root is None or not _is_world_root(root):
+        return False
+    try:
+        if settings is None:
+            settings = getattr(root, "swp_scatter_settings", None)
+        if settings is None:
+            return False
+        payload = {
+            "active_tag_index": int(settings.active_tag_index),
+            "tags": [
+                {"name": str(entry.name), "color": [float(v) for v in entry.color]}
+                for entry in settings.tags
+            ],
+        }
+        root[SCATTER_SETTINGS_BACKUP_KEY] = json.dumps(payload, ensure_ascii=False)
+        return True
+    except Exception as exc:
+        root_name = getattr(root, "name", "<unknown>")
+        print(f"[SphereWorld] Scatter settings backup warning for {root_name}: {exc}")
+        return False
+
+
+def _backup_scatter_settings_from_property_update(self, context):
+    """Property callback: keep the backup current without relying on unregister()."""
+    try:
+        root = getattr(self, "id_data", None)
+        if root is not None:
+            _backup_scatter_settings_for_root(root)
+    except Exception as exc:
+        print(f"[SphereWorld] Scatter settings update backup warning: {exc}")
+
+
+def _backup_scatter_settings_to_idprops():
+    """Back up all worlds when Blender exposes the data API.
+
+    Blender's add-on enable path may call register() with a restricted bpy.data
+    proxy that deliberately has no .objects collection. This function is
+    therefore best-effort and must never make registration fail.
+    """
+    try:
+        objects = bpy.data.objects
+    except Exception:
+        return False
+    try:
+        for root in tuple(objects):
+            _backup_scatter_settings_for_root(root)
+        return True
+    except Exception as exc:
+        print(f"[SphereWorld] Scatter settings backup skipped: {exc}")
+        return False
+
+
+def _restore_scatter_settings_from_idprops():
+    """Restore Scatter settings after Blender has left its restricted register context."""
+    try:
+        objects = bpy.data.objects
+    except Exception:
+        # Returning a delay keeps the timer alive for a later, unrestricted tick.
+        return 0.5
+
+    for root in tuple(objects):
+        if not _is_world_root(root) or not hasattr(root, "swp_scatter_settings"):
+            continue
+        raw = root.get(SCATTER_SETTINGS_BACKUP_KEY, "")
+        try:
+            payload = json.loads(raw) if isinstance(raw, str) and raw else {}
+            # Migration fallback: older standalone Scatter versions stored a
+            # PropertyGroup directly on Object. Blender normally reattaches
+            # that IDPropertyGroup when the same PointerProperty is registered.
+            if not payload:
+                legacy = root.get("swp_scatter_settings")
+                if legacy is not None and hasattr(legacy, "get"):
+                    payload = {
+                        "active_tag_index": int(legacy.get("active_tag_index", 0)),
+                        "tags": [
+                            {
+                                "name": str(entry.get("name", "Scatter Tag")),
+                                "color": [float(v) for v in entry.get("color", [0.5, 0.7, 0.35, 1.0])],
+                            }
+                            for entry in legacy.get("tags", [])
+                        ],
+                    }
+            settings = root.swp_scatter_settings
+            if len(settings.tags) == 0:
+                for saved in payload.get("tags", []):
+                    entry = settings.tags.add()
+                    entry.name = str(saved.get("name", "Scatter Tag"))
+                    colour = saved.get("color", [0.5, 0.7, 0.35, 1.0])
+                    entry.color = tuple(float(v) for v in colour[:4])
+            settings.active_tag_index = max(
+                0,
+                min(SCATTER_TAG_COUNT - 1, int(payload.get("active_tag_index", 0))),
+            )
+            _ensure_scatter_tag_library(settings)
+            # Collection insertion does not reliably invoke property callbacks;
+            # write one complete snapshot after the library has been restored.
+            _backup_scatter_settings_for_root(root, settings)
+        except Exception as exc:
+            print(f"[SphereWorld] Scatter settings restore warning for {root.name}: {exc}")
+
+    # One-shot timer callback.
+    return None
+
+
+def _selected_faces_for_scatter_tagging(bm, context):
+    try:
+        vertex_mode, edge_mode, face_mode = context.tool_settings.mesh_select_mode
+    except Exception:
+        vertex_mode, edge_mode, face_mode = (False, False, True)
+    if face_mode:
+        return [face for face in bm.faces if face.select]
+    if edge_mode:
+        return [face for face in bm.faces if face.edges and all(edge.select for edge in face.edges)]
+    if vertex_mode:
+        return [face for face in bm.faces if face.verts and all(vertex.select for vertex in face.verts)]
+    return [face for face in bm.faces if face.select]
+
+
+def _edit_scatter_face_masks(obj, context, operation, tag_index=None):
+    was_edit_mode = getattr(obj, "mode", "OBJECT") == "EDIT"
+    if was_edit_mode:
+        edit_bm = bmesh.from_edit_mesh(obj.data)
+        edit_bm.faces.ensure_lookup_table()
+        edit_bm.faces.index_update()
+        selected_indices = [face.index for face in _selected_faces_for_scatter_tagging(edit_bm, context)]
+        if not selected_indices:
+            return 0
+        bpy.ops.object.mode_set(mode="OBJECT")
+    else:
+        selected_indices = list(range(len(obj.data.polygons)))
+
+    try:
+        mesh = obj.data
+        attributes = [_ensure_mesh_int_attribute(mesh, name, "FACE", 0) for name in SCATTER_WORD_ATTRIBUTE_NAMES]
+        word_index = int(tag_index) // SCATTER_WORD_BITS if tag_index is not None else -1
+        bit_value = 1 << (int(tag_index) % SCATTER_WORD_BITS) if tag_index is not None else 0
+        changed = 0
+        for polygon_index in selected_indices:
+            if polygon_index < 0 or polygon_index >= len(mesh.polygons):
+                continue
+            if operation == "CLEAR_ALL":
+                for attribute in attributes:
+                    attribute.data[polygon_index].value = 0
+            else:
+                current = int(attributes[word_index].data[polygon_index].value) & SCATTER_WORD_MAX
+                if operation == "ADD":
+                    updated = current | bit_value
+                elif operation == "REMOVE":
+                    updated = current & (~bit_value & SCATTER_WORD_MAX)
+                else:
+                    raise ValueError(f"Unsupported Scatter operation: {operation}")
+                attributes[word_index].data[polygon_index].value = updated
+            changed += 1
+        mesh.update()
+        return changed
+    finally:
+        if was_edit_mode:
+            bpy.ops.object.mode_set(mode="EDIT")
+
+
+def _preview_scatter_tag(obj, tag_index, tag_color):
+    was_edit_mode = getattr(obj, "mode", "OBJECT") == "EDIT"
+    if was_edit_mode:
+        bpy.ops.object.mode_set(mode="OBJECT")
+    try:
+        mesh = obj.data
+        words = [_ensure_mesh_int_attribute(mesh, name, "FACE", 0) for name in SCATTER_WORD_ATTRIBUTE_NAMES]
+        preview = _ensure_mesh_color_attribute(mesh, SCATTER_PREVIEW_ATTRIBUTE, "CORNER", (0.025, 0.025, 0.025, 1.0))
+        word_index = int(tag_index) // SCATTER_WORD_BITS
+        bit_value = 1 << (int(tag_index) % SCATTER_WORD_BITS)
+        visible_color = tuple(float(value) for value in tag_color)
+        hidden_color = (0.025, 0.025, 0.025, 1.0)
+        for polygon in mesh.polygons:
+            word = int(words[word_index].data[polygon.index].value) & SCATTER_WORD_MAX
+            color = visible_color if (word & bit_value) != 0 else hidden_color
+            for loop_index in polygon.loop_indices:
+                preview.data[loop_index].color = color
+        _set_active_color_attribute(mesh, SCATTER_PREVIEW_ATTRIBUTE)
+        mesh.update()
+    finally:
+        if was_edit_mode:
+            bpy.ops.object.mode_set(mode="EDIT")
+
+
+class SWP_ScatterTagEntry(bpy.types.PropertyGroup):
+    name: StringProperty(
+        name="Name", default="Scatter Tag",
+        update=_backup_scatter_settings_from_property_update,
+    )
+    color: FloatVectorProperty(
+        name="Preview Colour", subtype="COLOR", size=4,
+        min=0.0, max=1.0, default=(0.5, 0.7, 0.35, 1.0),
+        update=_backup_scatter_settings_from_property_update,
+    )
+
+
+class SWP_ScatterSettings(bpy.types.PropertyGroup):
+    tags: CollectionProperty(type=SWP_ScatterTagEntry)
+    active_tag_index: IntProperty(
+        name="Active Scatter Tag", default=0, min=0, max=63,
+        update=_backup_scatter_settings_from_property_update,
+    )
+
+
+class SWP_UL_ScatterLibrary(bpy.types.UIList):
+    bl_idname = "SWP_UL_scatter_library"
+
+    def draw_item(self, context, layout, data, item, icon, active_data, active_propname, index, flt_flag=0):
+        if self.layout_type in {"DEFAULT", "COMPACT"}:
+            row = layout.row(align=True)
+            row.prop(item, "color", text="")
+            row.label(text=f"{index:02d}")
+            row.prop(item, "name", text="", emboss=False)
+        elif self.layout_type == "GRID":
+            layout.alignment = "CENTER"
+            layout.prop(item, "color", text="")
+
+
+class SWP_OT_InitializeScatterLibrary(bpy.types.Operator):
+    bl_idname = "swp.initialize_scatter_library"
+    bl_label = "Initialize 64 Scatter Tags"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        root = find_world_root(context)
+        if root is None:
+            self.report({"ERROR"}, "No SphereWorld root found")
+            return {"CANCELLED"}
+        _ensure_scatter_tag_library(root.swp_scatter_settings)
+        _backup_scatter_settings_to_idprops()
+        self.report({"INFO"}, "Initialized 64 independent Scatter tags")
+        return {"FINISHED"}
+
+
+class SWP_OT_AssignScatterTag(bpy.types.Operator):
+    bl_idname = "swp.assign_scatter_tag"
+    bl_label = "Add Active Tag to Faces"
+    bl_description = "Edit Mode: selected faces; Object Mode: all faces on the active mesh."
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        obj = context.active_object
+        return obj is not None and obj.type == "MESH" and not _is_collision_helper_name(obj.name) and find_world_root_for_object_context(obj, context) is not None and context.mode in {"OBJECT", "EDIT_MESH"}
+
+    def execute(self, context):
+        obj = context.active_object
+        root = find_world_root_for_object_context(obj, context)
+        if root is None:
+            self.report({"ERROR"}, "Could not identify SphereWorld for this mesh. Select the world root and mesh together.")
+            return {"CANCELLED"}
+        settings = root.swp_scatter_settings
+        _ensure_scatter_tag_library(settings)
+        tag_index = max(0, min(SCATTER_TAG_COUNT - 1, int(settings.active_tag_index)))
+        try:
+            count = _edit_scatter_face_masks(obj, context, "ADD", tag_index)
+        except Exception as exc:
+            self.report({"ERROR"}, f"Could not assign Scatter tag: {exc}")
+            return {"CANCELLED"}
+        if count == 0:
+            self.report({"WARNING"}, "No faces selected. In Edit Mode select faces, or fully selected edges/vertices.")
+            return {"CANCELLED"}
+        try:
+            _preview_scatter_tag(obj, tag_index, settings.tags[tag_index].color)
+            _enable_vertex_color_view(context)
+        except Exception as preview_exc:
+            self.report({"WARNING"}, f"Tag assigned, but preview failed: {preview_exc}")
+        _backup_scatter_settings_to_idprops()
+        self.report({"INFO"}, f"Added Scatter tag {tag_index:02d} to {count} face(s)")
+        return {"FINISHED"}
+
+
+class SWP_OT_RemoveScatterTag(bpy.types.Operator):
+    bl_idname = "swp.remove_scatter_tag"
+    bl_label = "Remove Active Tag from Faces"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        obj = context.active_object
+        return obj is not None and obj.type == "MESH" and not _is_collision_helper_name(obj.name) and find_world_root_for_object_context(obj, context) is not None and context.mode in {"OBJECT", "EDIT_MESH"}
+
+    def execute(self, context):
+        obj = context.active_object
+        root = find_world_root_for_object_context(obj, context)
+        if root is None:
+            self.report({"ERROR"}, "Could not identify SphereWorld for this mesh.")
+            return {"CANCELLED"}
+        settings = root.swp_scatter_settings
+        _ensure_scatter_tag_library(settings)
+        tag_index = max(0, min(SCATTER_TAG_COUNT - 1, int(settings.active_tag_index)))
+        try:
+            count = _edit_scatter_face_masks(obj, context, "REMOVE", tag_index)
+        except Exception as exc:
+            self.report({"ERROR"}, f"Could not remove Scatter tag: {exc}")
+            return {"CANCELLED"}
+        if count == 0:
+            self.report({"WARNING"}, "No faces selected.")
+            return {"CANCELLED"}
+        try:
+            _preview_scatter_tag(obj, tag_index, settings.tags[tag_index].color)
+            _enable_vertex_color_view(context)
+        except Exception as preview_exc:
+            self.report({"WARNING"}, f"Tag removed, but preview failed: {preview_exc}")
+        self.report({"INFO"}, f"Removed Scatter tag {tag_index:02d} from {count} face(s)")
+        return {"FINISHED"}
+
+
+class SWP_OT_ClearScatterTags(bpy.types.Operator):
+    bl_idname = "swp.clear_scatter_tags"
+    bl_label = "Clear Scatter Tags from Faces"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        obj = context.active_object
+        return obj is not None and obj.type == "MESH" and not _is_collision_helper_name(obj.name) and find_world_root_for_object_context(obj, context) is not None and context.mode in {"OBJECT", "EDIT_MESH"}
+
+    def execute(self, context):
+        obj = context.active_object
+        try:
+            count = _edit_scatter_face_masks(obj, context, "CLEAR_ALL")
+        except Exception as exc:
+            self.report({"ERROR"}, f"Could not clear Scatter tags: {exc}")
+            return {"CANCELLED"}
+        if count == 0:
+            self.report({"WARNING"}, "No faces selected.")
+            return {"CANCELLED"}
+        root = find_world_root_for_object_context(obj, context)
+        if root is not None:
+            settings = root.swp_scatter_settings
+            _ensure_scatter_tag_library(settings)
+            tag_index = max(0, min(SCATTER_TAG_COUNT - 1, int(settings.active_tag_index)))
+            try:
+                _preview_scatter_tag(obj, tag_index, settings.tags[tag_index].color)
+                _enable_vertex_color_view(context)
+            except Exception as preview_exc:
+                self.report({"WARNING"}, f"Tags cleared, but preview failed: {preview_exc}")
+        self.report({"INFO"}, f"Cleared Scatter tags on {count} face(s)")
+        return {"FINISHED"}
+
+
+class SWP_OT_PreviewScatterTag(bpy.types.Operator):
+    bl_idname = "swp.preview_scatter_tag"
+    bl_label = "Preview Active Scatter Tag"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        obj = context.active_object
+        return obj is not None and obj.type == "MESH" and not _is_collision_helper_name(obj.name) and find_world_root_for_object_context(obj, context) is not None
+
+    def execute(self, context):
+        obj = context.active_object
+        root = find_world_root_for_object_context(obj, context)
+        if root is None:
+            self.report({"ERROR"}, "Could not identify SphereWorld for this mesh.")
+            return {"CANCELLED"}
+        settings = root.swp_scatter_settings
+        _ensure_scatter_tag_library(settings)
+        tag_index = max(0, min(SCATTER_TAG_COUNT - 1, int(settings.active_tag_index)))
+        try:
+            _preview_scatter_tag(obj, tag_index, settings.tags[tag_index].color)
+            _enable_vertex_color_view(context)
+        except Exception as exc:
+            self.report({"ERROR"}, f"Could not preview Scatter tag: {exc}")
+            return {"CANCELLED"}
+        self.report({"INFO"}, f"Showing Scatter tag {tag_index:02d}")
+        return {"FINISHED"}
+
+
+class SWP_PT_ScatterWorkflowPanel(bpy.types.Panel):
+    bl_label = "Scatter Rules"
+    bl_idname = "SWP_PT_scatter_workflow"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "SphereWorld"
+
+    def draw(self, context):
+        layout = self.layout
+        root = find_world_root(context)
+        if root is None:
+            layout.label(text="Select a mesh in a SphereWorld hierarchy or collection", icon="INFO")
+            return
+        settings = root.swp_scatter_settings
+        library = layout.box()
+        library.label(text=f"World: {root.name}", icon="WORLD")
+        library.label(text="1. Scatter tag library", icon="GROUP_VERTEX")
+        if len(settings.tags) < SCATTER_TAG_COUNT:
+            library.label(text=f"Library contains {len(settings.tags)} / {SCATTER_TAG_COUNT} tags")
+            library.operator("swp.initialize_scatter_library", text="Initialize 64 Scatter Tags", icon="ADD")
+        else:
+            library.template_list("SWP_UL_scatter_library", "", settings, "tags", settings, "active_tag_index", rows=6)
+            index = max(0, min(int(settings.active_tag_index), SCATTER_TAG_COUNT - 1))
+            library.label(text=f"Active tag: {index:02d}")
+            library.prop(settings.tags[index], "name", text="Name")
+            library.prop(settings.tags[index], "color", text="Preview colour")
+        assignment = layout.box()
+        assignment.label(text="2. Assign tags to faces", icon="FACESEL")
+        assignment.label(text="Edit Mode: selected faces. Object Mode: whole mesh.")
+        assignment.label(text="Vertex/Edge Select requires the whole face to be selected.")
+        row = assignment.row(align=True)
+        row.operator("swp.assign_scatter_tag", text="Add Tag", icon="ADD")
+        row.operator("swp.remove_scatter_tag", text="Remove Tag", icon="REMOVE")
+        row = assignment.row(align=True)
+        row.operator("swp.clear_scatter_tags", text="Clear Selected Tags", icon="TRASH")
+        row.operator("swp.preview_scatter_tag", text="Preview Active", icon="SHADING_SOLID")
+        note = layout.box()
+        note.label(text="Godot export is in the main SphereWorld panel.", icon="INFO")
+        note.label(text="One unified export button prepares Surface + Scatter channels.")
+
+
 CLASSES = (
+    SWP_ScatterTagEntry,
+    SWP_ScatterSettings,
+    SWP_UL_ScatterLibrary,
+    SWP_OT_InitializeScatterLibrary,
+    SWP_OT_AssignScatterTag,
+    SWP_OT_RemoveScatterTag,
+    SWP_OT_ClearScatterTags,
+    SWP_OT_PreviewScatterTag,
+    SWP_PT_ScatterWorkflowPanel,
     SWP_CreateSettings,
     SWP_BiomeEntry,  # legacy saved-setting type; no biome workflow is exposed
     SWP_SurfaceEntry,
@@ -2943,6 +3523,7 @@ CLASSES = (
     SWP_OT_PaintSurfaceBlend,
     SWP_OT_PrepareSurfaceExport,
     SWP_OT_AddCollisionSuffix,
+    SWP_OT_ConvertLegacyCollisionSuffix,
     SWP_OT_RemoveCollisionSuffix,
     SWP_UL_SurfaceLibrary,
     SWP_PT_SurfaceWorkflowPanel,
@@ -2950,10 +3531,11 @@ CLASSES = (
 
 
 def _remove_swp_rna_properties():
-    """Remove SphereWorld RNA properties before replacing their PropertyGroups."""
+    """Remove RNA descriptors only; saved mesh attributes and ID properties remain intact."""
     for prop_name, owner in (
         ("swp_create_settings", bpy.types.Scene),
         ("swp_world_settings", bpy.types.Object),
+        ("swp_scatter_settings", bpy.types.Object),
         ("swp_exclude_from_area", bpy.types.Object),
     ):
         if hasattr(owner, prop_name):
@@ -2993,11 +3575,25 @@ LEGACY_CLASS_NAMES = (
     "SWP_OT_ShowColorAttribute",
     "SWP_OT_PaintSurfaceMask",
     "SWP_OT_PrepareExport",
+    # Previous standalone Scatter add-on classes. The workflows now live here.
+    "SWP_ScatterTagEntry",
+    "SWP_ScatterSettings",
+    "SWP_UL_ScatterLibrary",
+    "SWP_UL_scatter_library",
+    "SWP_OT_InitializeScatterLibrary",
+    "SWP_OT_AssignScatterTag",
+    "SWP_OT_RemoveScatterTag",
+    "SWP_OT_ClearScatterTags",
+    "SWP_OT_PreviewScatterTag",
+    "SWP_OT_PrepareScatterExport",
+    "SWP_PT_ScatterWorkflowPanel",
+    "SWP_PT_scatter_workflow",
 )
 
 
 def register():
-    """Register SphereWorld classes and RNA properties as one checked operation."""
+    """Register the unified add-on without deleting authored mesh data."""
+    _backup_scatter_settings_to_idprops()
     _remove_swp_rna_properties()
 
     # Remove currently registered classes in dependency-safe reverse order,
@@ -3014,6 +3610,7 @@ def register():
 
         bpy.types.Scene.swp_create_settings = PointerProperty(type=SWP_CreateSettings)
         bpy.types.Object.swp_world_settings = PointerProperty(type=SWP_WorldSettings)
+        bpy.types.Object.swp_scatter_settings = PointerProperty(type=SWP_ScatterSettings)
         bpy.types.Object.swp_exclude_from_area = BoolProperty(
             name="Exclude from Area Analysis",
             description="Exclude this mesh from SphereWorld surface-area calculations",
@@ -3027,6 +3624,7 @@ def register():
             for owner, prop_name in (
                 (bpy.types.Scene, "swp_create_settings"),
                 (bpy.types.Object, "swp_world_settings"),
+                (bpy.types.Object, "swp_scatter_settings"),
                 (bpy.types.Object, "swp_exclude_from_area"),
             )
             if not hasattr(owner, prop_name)
@@ -3035,6 +3633,15 @@ def register():
             raise RuntimeError(
                 "SphereWorld RNA properties were not registered: "
                 + ", ".join(missing_properties)
+            )
+
+        # Blender may execute register() with _RestrictData, where bpy.data.objects
+        # is intentionally unavailable. Restore only after registration returns.
+        if not bpy.app.timers.is_registered(_restore_scatter_settings_from_idprops):
+            bpy.app.timers.register(
+                _restore_scatter_settings_from_idprops,
+                first_interval=0.5,
+                persistent=True,
             )
 
         if not bpy.app.timers.is_registered(_paint_commit_timer):
@@ -3068,8 +3675,13 @@ def register():
 def unregister():
     global _paint_session
 
+    _backup_scatter_settings_to_idprops()
+
     if _paint_session is not None:
-        painted_obj = bpy.data.objects.get(_paint_session.get("object_name", ""))
+        try:
+            painted_obj = bpy.data.objects.get(_paint_session.get("object_name", ""))
+        except Exception:
+            painted_obj = None
         if painted_obj is not None:
             try:
                 _finish_mask_paint(painted_obj)
@@ -3077,8 +3689,9 @@ def unregister():
                 print(f"[SphereWorld] Paint-session cleanup warning: {exc}")
     _paint_session = None
 
-    if bpy.app.timers.is_registered(_paint_commit_timer):
-        bpy.app.timers.unregister(_paint_commit_timer)
+    for timer_callback in (_paint_commit_timer, _restore_scatter_settings_from_idprops):
+        if bpy.app.timers.is_registered(timer_callback):
+            bpy.app.timers.unregister(timer_callback)
 
     try:
         _remove_swp_rna_properties()
