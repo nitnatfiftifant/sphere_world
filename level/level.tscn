@@ -1,12 +1,15 @@
 [gd_scene format=4 uid="uid://c3pjj18fkivjj"]
 
+[ext_resource type="PackedScene" uid="uid://cp3ax1bhg7h66" path="res://player/player.tscn" id="1_7lnir"]
 [ext_resource type="Script" uid="uid://dwdx1p6gvch2p" path="res://level/level.gd" id="1_mj7mg"]
 [ext_resource type="Shader" uid="uid://b140ab0kdn48b" path="res://assets/panini/panini_projection.gdshader" id="3_yy0t1"]
+[ext_resource type="PackedScene" uid="uid://durg3whofh8rv" path="res://objects/house.tscn" id="4_vkbyq"]
 [ext_resource type="Script" uid="uid://cqo17t5atpitv" path="res://gravity/gravity_pint_helper.gd" id="5_ktfr2"]
 [ext_resource type="Script" uid="uid://qj6msnrgdgyu" path="res://level/sun_pivot.gd" id="6_44x8d"]
 [ext_resource type="ArrayMesh" uid="uid://cyjhib4iq61c8" path="res://assets/trees/meshes/bush02.tres" id="7_3xl46"]
 [ext_resource type="ArrayMesh" uid="uid://ro1unu8am0hw" path="res://assets/trees/meshes/bush03.tres" id="8_5xilp"]
 [ext_resource type="ArrayMesh" uid="uid://cdgm002uuy47t" path="res://assets/trees/meshes/bush04.tres" id="9_idjqq"]
+[ext_resource type="PackedScene" path="res://assets/trees/scatter_palette.tscn" id="10_5w0cv"]
 [ext_resource type="ArrayMesh" uid="uid://cj743in8h8gc2" path="res://assets/trees/meshes/bush05.tres" id="10_wsbnc"]
 [ext_resource type="ArrayMesh" uid="uid://ci2mmen2jf6sb" path="res://assets/trees/meshes/bush06.tres" id="11_jexi8"]
 [ext_resource type="ArrayMesh" uid="uid://paxtkncfsiet" path="res://assets/trees/meshes/bush07.tres" id="12_53vbi"]
@@ -49,16 +52,15 @@
 [ext_resource type="ArrayMesh" uid="uid://dx387h60r0rel" path="res://assets/trees/meshes/tree34.tres" id="47_n4cnd"]
 [ext_resource type="ArrayMesh" uid="uid://cln35bffrewb1" path="res://assets/trees/meshes/tree35.tres" id="48_hjb8o"]
 [ext_resource type="ArrayMesh" uid="uid://bdm1p4r1eg6g8" path="res://assets/trees/meshes/tree36.tres" id="49_st2k2"]
-[ext_resource type="Shader" uid="uid://cw1e0qw4pjrfs" path="res://assets/shaders/ps_post_shader.gdshader" id="56_psxsh"]
-[ext_resource type="Shader" uid="uid://dm2521mp3bh48" path="res://assets/shaders/sun_singularity.gdshader" id="60_sun"]
-[ext_resource type="Script" uid="uid://cuyj5h343baof" path="res://systems/surface_system.gd" id="61_surf"]
-[ext_resource type="PackedScene" uid="uid://cp3ax1bhg7h66" path="res://player/player.tscn" id="1_7lnir"]
-[ext_resource type="PackedScene" path="res://assets/trees/scatter_palette.tscn" id="10_5w0cv"]
-[ext_resource type="PackedScene" uid="uid://durg3whofh8rv" path="res://objects/house.tscn" id="4_vkbyq"]
 [ext_resource type="PackedScene" uid="uid://dy7q2myrbg0mq" path="res://assets/pyramide/build_test-col.glb" id="54_53vbi"]
 [ext_resource type="PackedScene" uid="uid://bkfruepek45qs" path="res://assets/pyramide/pyramide_col.glb" id="55_xr58e"]
-[ext_resource type="PackedScene" uid="uid://bd75fcnlk8e5a" path="res://items/collectables/collectible.tscn" id="106_fj27p"]
+[ext_resource type="Shader" uid="uid://cw1e0qw4pjrfs" path="res://assets/shaders/ps_post_shader.gdshader" id="56_psxsh"]
+[ext_resource type="PackedScene" uid="uid://bf0gindk30xhf" path="res://assets/sphere_terrain/WaterBody_Icosphere.glb" id="60_6vmcb"]
+[ext_resource type="Shader" uid="uid://dm2521mp3bh48" path="res://assets/shaders/sun_singularity.gdshader" id="60_sun"]
+[ext_resource type="Script" uid="uid://cuyj5h343baof" path="res://systems/surface_system.gd" id="61_surf"]
 [ext_resource type="PackedScene" uid="uid://cuohlt4ayblis" path="res://assets/sphere_terrain/Untitled.glb" id="105_yy0t1"]
+[ext_resource type="PackedScene" uid="uid://bd75fcnlk8e5a" path="res://items/collectables/collectible.tscn" id="106_fj27p"]
+
 [sub_resource type="Environment" id="Environment_world"]
 background_mode = 1
 ambient_light_source = 1
@@ -501,7 +503,7 @@ grow_vertical = 2
 mouse_filter = 2
 
 [node name="Player" parent="." unique_id=1652843523 node_paths=PackedStringArray("planet") instance=ExtResource("1_7lnir")]
-transform = Transform3D(-0.9659258, 0, -0.25881913, 0, 1, 0, 0.25881913, 0, -0.9659258, 40.298565, -365.71695, 2.1481428)
+transform = Transform3D(-0.9659258, 0, -0.25881913, 0, 1, 0, 0.25881913, 0, -0.9659258, 40.298565, 109.62549, 2.1481428)
 sprint_speed = 100.0
 planet = NodePath("..")
 align_speed = 30.0
@@ -522,8 +524,7 @@ max_instances = 10100
 scale_min = 3.0
 scale_max = 3.0
 
-[node name="Palette" type="Node3D" parent="Level/Bioms/MeshesTrees" unique_id=2049968543 instance=ExtResource("10_5w0cv")]
-visible = false
+[node name="Palette" parent="Level/Bioms/MeshesTrees" unique_id=2049968543 instance=ExtResource("10_5w0cv")]
 
 [node name="Generated" type="Node3D" parent="Level/Bioms/MeshesTrees" unique_id=2000965146]
 
@@ -992,6 +993,8 @@ shape = SubResource("ConcavePolygonShape3D_5s0bv")
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 9.536743e-07, -496.6767, -10.204874)
 
 [node name="Untitled" parent="." unique_id=886225499 instance=ExtResource("105_yy0t1")]
+
+[node name="SW Water Authoring" parent="." unique_id=507936775 instance=ExtResource("60_6vmcb")]
 
 [editable path="Player"]
 [editable path="Builds/Village/House/GravityPintHelper/House"]
