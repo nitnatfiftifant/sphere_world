@@ -192,7 +192,6 @@ height = 4.0
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_0yfgi")
 local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
-inherits_instance_scale = false
 
 [sub_resource type="Resource" id="Resource_2iebd"]
 script = ExtResource("1_itydi")
@@ -211,7 +210,6 @@ height = 4.0
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_qg7oy")
 local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
-inherits_instance_scale = false
 
 [sub_resource type="Resource" id="Resource_2pf3r"]
 script = ExtResource("1_itydi")
@@ -230,7 +228,6 @@ height = 4.0
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_seicg")
 local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
-inherits_instance_scale = false
 
 [sub_resource type="Resource" id="Resource_h0kdj"]
 script = ExtResource("1_itydi")
@@ -249,7 +246,6 @@ height = 4.0
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_224tr")
 local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
-inherits_instance_scale = false
 
 [sub_resource type="Resource" id="Resource_ov5ec"]
 script = ExtResource("1_itydi")
@@ -268,7 +264,6 @@ height = 4.0
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_h47of")
 local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
-inherits_instance_scale = false
 
 [sub_resource type="Resource" id="Resource_tcty2"]
 script = ExtResource("1_itydi")
@@ -287,7 +282,6 @@ height = 4.0
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_jp734")
 local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
-inherits_instance_scale = false
 
 [sub_resource type="Resource" id="Resource_1lpb2"]
 script = ExtResource("1_itydi")
@@ -306,7 +300,6 @@ height = 4.0
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_vdwe1")
 local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
-inherits_instance_scale = false
 
 [sub_resource type="Resource" id="Resource_e7cf4"]
 script = ExtResource("1_itydi")
@@ -325,7 +318,6 @@ height = 4.0
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_y1k0h")
 local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
-inherits_instance_scale = false
 
 [sub_resource type="Resource" id="Resource_5phfa"]
 script = ExtResource("1_itydi")
@@ -344,7 +336,6 @@ height = 4.0
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_55ayc")
 local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
-inherits_instance_scale = false
 
 [sub_resource type="Resource" id="Resource_crj58"]
 script = ExtResource("1_itydi")
@@ -363,7 +354,6 @@ height = 4.0
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_hxc86")
 local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
-inherits_instance_scale = false
 
 [sub_resource type="Resource" id="Resource_l36lk"]
 script = ExtResource("1_itydi")
@@ -382,7 +372,6 @@ height = 4.0
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_bf1h7")
 local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
-inherits_instance_scale = false
 
 [sub_resource type="Resource" id="Resource_ogkv2"]
 script = ExtResource("1_itydi")
@@ -401,7 +390,6 @@ height = 4.0
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_fu2yt")
 local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
-inherits_instance_scale = false
 
 [sub_resource type="Resource" id="Resource_4dpsb"]
 script = ExtResource("1_itydi")
@@ -420,7 +408,6 @@ height = 4.0
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_1k5o8")
 local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
-inherits_instance_scale = false
 
 [sub_resource type="Resource" id="Resource_h64ix"]
 script = ExtResource("1_itydi")
@@ -439,7 +426,6 @@ height = 4.0
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_8poio")
 local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
-inherits_instance_scale = false
 
 [sub_resource type="Resource" id="Resource_a6y3j"]
 script = ExtResource("1_itydi")
@@ -458,7 +444,6 @@ height = 4.0
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_7se5e")
 local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
-inherits_instance_scale = false
 
 [sub_resource type="Resource" id="Resource_82qu6"]
 script = ExtResource("1_itydi")
@@ -477,7 +462,6 @@ height = 4.0
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_3s141")
 local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
-inherits_instance_scale = false
 
 [sub_resource type="Resource" id="Resource_pt7gh"]
 script = ExtResource("1_itydi")
@@ -496,7 +480,6 @@ height = 4.0
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_wfstu")
 local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
-inherits_instance_scale = false
 
 [sub_resource type="Resource" id="Resource_4mfj0"]
 script = ExtResource("1_itydi")
@@ -515,7 +498,6 @@ height = 4.0
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_6cgwa")
 local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
-inherits_instance_scale = false
 
 [sub_resource type="Resource" id="Resource_ju5ks"]
 script = ExtResource("1_itydi")
@@ -534,7 +516,6 @@ height = 4.0
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_gb323")
 local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
-inherits_instance_scale = false
 
 [sub_resource type="Resource" id="Resource_uoiak"]
 script = ExtResource("1_itydi")
@@ -553,7 +534,6 @@ height = 4.0
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_ht7cd")
 local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
-inherits_instance_scale = false
 
 [sub_resource type="Resource" id="Resource_q284h"]
 script = ExtResource("1_itydi")
@@ -572,7 +552,6 @@ height = 4.0
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_fxm5d")
 local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
-inherits_instance_scale = false
 
 [sub_resource type="Resource" id="Resource_4hedt"]
 script = ExtResource("1_itydi")
@@ -591,7 +570,6 @@ height = 4.0
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_a5yjm")
 local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
-inherits_instance_scale = false
 
 [sub_resource type="Resource" id="Resource_kkold"]
 script = ExtResource("1_itydi")
@@ -610,7 +588,6 @@ height = 4.0
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_te3x5")
 local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
-inherits_instance_scale = false
 
 [sub_resource type="Resource" id="Resource_hdfeu"]
 script = ExtResource("1_itydi")
@@ -629,7 +606,6 @@ height = 4.0
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_bfudm")
 local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
-inherits_instance_scale = false
 
 [sub_resource type="Resource" id="Resource_enuon"]
 script = ExtResource("1_itydi")
@@ -648,7 +624,6 @@ height = 4.0
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_jg6ba")
 local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
-inherits_instance_scale = false
 
 [sub_resource type="Resource" id="Resource_sv7pk"]
 script = ExtResource("1_itydi")
@@ -667,7 +642,6 @@ height = 4.0
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_nqamh")
 local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
-inherits_instance_scale = false
 
 [sub_resource type="Resource" id="Resource_xx5mu"]
 script = ExtResource("1_itydi")
@@ -686,7 +660,6 @@ height = 4.0
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_k1pk2")
 local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
-inherits_instance_scale = false
 
 [sub_resource type="Resource" id="Resource_umhoa"]
 script = ExtResource("1_itydi")
@@ -705,7 +678,6 @@ height = 4.0
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_nk1mu")
 local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
-inherits_instance_scale = false
 
 [sub_resource type="Resource" id="Resource_fjogf"]
 script = ExtResource("1_itydi")
@@ -724,7 +696,6 @@ height = 4.0
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_x82ar")
 local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
-inherits_instance_scale = false
 
 [sub_resource type="Resource" id="Resource_achb8"]
 script = ExtResource("1_itydi")
@@ -743,7 +714,6 @@ height = 4.0
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_i2gh8")
 local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
-inherits_instance_scale = false
 
 [sub_resource type="Resource" id="Resource_qg463"]
 script = ExtResource("1_itydi")
@@ -762,7 +732,6 @@ height = 4.0
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_wxdvl")
 local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
-inherits_instance_scale = false
 
 [sub_resource type="Resource" id="Resource_7e8rr"]
 script = ExtResource("1_itydi")
@@ -781,7 +750,6 @@ height = 4.0
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_pshs8")
 local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
-inherits_instance_scale = false
 
 [sub_resource type="Resource" id="Resource_1p4xr"]
 script = ExtResource("1_itydi")
@@ -800,7 +768,6 @@ height = 4.0
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_tapcy")
 local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
-inherits_instance_scale = false
 
 [sub_resource type="Resource" id="Resource_wlup4"]
 script = ExtResource("1_itydi")
@@ -819,7 +786,6 @@ height = 4.0
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_6620o")
 local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
-inherits_instance_scale = false
 
 [sub_resource type="Resource" id="Resource_0718c"]
 script = ExtResource("1_itydi")
@@ -838,7 +804,6 @@ height = 4.0
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_k03xy")
 local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
-inherits_instance_scale = false
 
 [sub_resource type="Resource" id="Resource_w4t3m"]
 script = ExtResource("1_itydi")
@@ -857,7 +822,6 @@ height = 4.0
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_4afa2")
 local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
-inherits_instance_scale = false
 
 [sub_resource type="Resource" id="Resource_pjjay"]
 script = ExtResource("1_itydi")

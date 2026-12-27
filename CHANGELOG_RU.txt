@@ -1,23 +1,10 @@
-Stage 3 — Regional geometry with shared Texture2DArray
+SphereWorld Environment Objects — Stage 4.1
 
-Added:
-- sw_environment_texture_array_data.gd
-- sw_environment_region_mesh_library.gd
-- build_environment_texture_array.gd
-- bake_region_meshes.gd
-- new sw_environment_renderer.gd
-- updated create_renderer_preview.gd
-- shared Texture2DArray regional shader
-
-Replaces:
-- environment/runtime/sw_environment_renderer.gd
-- environment/editor/create_renderer_preview.gd
-- environment/shaders/sw_environment_merged.gdshader
-
-Does not replace or delete:
-- environment/data/placement_database.tres
-- environment/data/species_library.tres
-- environment/data/spatial_index.tres
-- level/level.tscn
-- assets/trees/meshes, models, textures or Palette
-- legacy Generated MultiMeshes
+- Fixed critical pool ownership bug: a newly-created active StaticBody3D is no longer also inserted into the free pool.
+- Active placements now own unique physics bodies; bodies enter the reusable pool only after release.
+- Default collision update interval is now 0 (every physics tick), avoiding skipped activation zones at the player's 100 m/s sprint speed.
+- Oversized legacy bush primitives are proportionally clamped to max_shape_extent instead of being rejected wholesale.
+- CollisionShape3D.disabled is explicitly set to false on activation.
+- Status logs are emitted only when counts change; activation logs identify species and world position.
+- The preview builder writes update_interval=0 and enables the Stage 4.1 clamp/diagnostic settings.
+- level/level.tscn and Stage 3 resources remain unchanged.
