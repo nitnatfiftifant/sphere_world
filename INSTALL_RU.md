@@ -1,46 +1,46 @@
-# SphereWorld Water Rework — первая интеграция
+# SphereWorld Water — исправление подводного эффекта и контроллера
 
-Основа: Renka, Stylized Forest Water Shader for Godot 4, MIT License.
-Исходный архив взят из `assets/renka-stylized-forest-water-godot4.zip` репозитория SphereWorld.
+Этот пакет дополняет уже установленный `SphereWorld Water Rework`. Он **не заменяет** рабочую поверхность воды и не содержит повторно `water_body_runtime.gd` или `water_surface.gdshader`.
 
 ## Установка
 
-Скопировать содержимое архива в корень проекта с заменой файлов:
+Распаковать содержимое архива в корень Godot-проекта с сохранением путей. Заменяются:
 
-- `systems/water/water_body_runtime.gd`
-- `systems/water/shaders/water_surface.gdshader`
-- `systems/water/materials/water_surface_material.tres`
+- `systems/water/shaders/underwater_post_process.gdshader`
+- `systems/water/materials/underwater_post_process_material.tres`
+- `systems/water/water_controller.gd`
+- `systems/water/water_controller.tscn`
+- `player/player.tscn`
 
-Другие файлы не заменять. Текущие `water_controller.gd`, `water_controller.tscn`, `underwater_post_process.gdshader`, `water_body_runtime.tscn` и `level/level.gd` остаются подключёнными как в актуальном main.
+`player/player.tscn` — полный файл из актуального `main` SphereWorld с инстансом `WaterController`. Если локальная сцена Player содержит ещё не отправленные в GitHub изменения, не перезаписывайте её целиком: сохраните свою сцену и перенесите в неё два элемента из файла пакета:
 
-## Что изменено
+1. External resource `res://systems/water/water_controller.tscn` с уникальным ID ресурса.
+2. Дочерний узел `WaterController`, инстанцирующий этот PackedScene.
 
-- Шейдер больше не использует глобальную ось Y или плоскость XZ. Глубина считается относительно локальной нормали поверхности, а каустика проецируется в локальный касательный базис.
-- Удалена геометрическая волна через `VERTEX.y`. Рельеф воды не должен отрываться от кривой формы планеты; движение создаётся слоями normal map.
-- Сохранены depth-aware refraction, Beer-Lambert absorption, две анимированные normal layers, контактная пена по opaque depth и процедурные Voronoi caustics.
-- Шейдер использует `hint_screen_texture` и `hint_depth_texture`, поэтому Godot относит его к прозрачному проходу. SSR для таких материалов не работает; автоматическое включение SSR было удалено. Блики сейчас формируются PBR specular и Fresnel. Для отражения окружения позже можно отдельно добавить ReflectionProbe с исключением самой воды из capture.
-- Видимая поверхность получает Loop subdivision по умолчанию в 2 уровня (994 исходных треугольника превращаются примерно в 15 904). Исходный закрытый mesh остаётся нетронутым и используется для convex decomposition.
-- В качестве текстурных источников normal/foam используются процедурные NoiseTexture2D. Внешние текстуры и демо-модели из Renka-пакета не нужны.
+## Что исправлено
 
-## Ограничения первой интеграции
+- Подводная цветокоррекция теперь соответствует тёмной бирюзово-зелёной воде: меньше синего/цианового налёта, меньше общей дымки и виньетки.
+- Искажение экрана стало мягче и менее заметным.
+- Лучи оставлены как слабый стилизованный эффект, без псевдо-привязки к позиции `DirectionalLight3D`.
+- В комплект включены `WaterController` script и сцена полноэкранного overlay.
+- `Player` явно инстанцирует контроллер.
+- Контроллер пишет сообщение `[SWWaterController] Ready...` при успешной инициализации и события входа/выхода камеры из воды.
+- Переключение overlay остаётся мгновенным, без fade.
 
-- Контактная пена измеряет глубину вдоль локальной нормали воды, а масштаб шумового рисунка задаётся в мировых единицах. Преломление использует screen/depth copy непрозрачной геометрии. Прозрачные объекты в depth texture и screen texture не попадают. В Godot 3D копия экрана делается после opaque pass и до transparent pass.
-- Каустика видна через поверхность воды как screen-space композиция; это не отдельный реальный световой проход по материалам грунта.
-- Подводные лучи остаются стилизованной screen-space аппроксимацией из существующего `underwater_post_process.gdshader`, а не полноценным volumetric scattering.
-- Loop subdivision уточняет и сглаживает уже заданную поверхность, но не восстанавливает детали, отсутствующие в исходной форме. Уровень можно изменить в Inspector у WaterBodyRuntime: `render_subdivision_levels` (0–3).
-- Если на исходной поверхности есть резкие разрывы топологии или неверно ориентированные нормали, их нужно исправлять в Blender. Runtime не меняет исходный closed mesh.
+## Проверка в Godot
 
-## Проверка
+Запустить `level/level.tscn` и проверить Output:
 
-В текущей среде Godot 4.8 executable отсутствует, поэтому runtime-компиляция шейдера/GDScript здесь не выполнялась. После импорта проверь Output: ожидается сообщение с числом render triangles и convex hulls. Сообщения об активации SSR быть не должно. Затем проверь:
+1. Должно появиться `[SWWaterController] Ready. Camera probe attached...`.
+2. При входе камерой в WaterBody должно появиться `[SWWaterController] Camera entered...` и включиться полноэкранный эффект.
+3. При выходе должно появиться `[SWWaterController] Camera exited water...` и эффект должен отключиться.
 
-1. Видимую поверхность на разных участках сферической планеты.
-2. Преломление у берега и за камнями.
-3. Пену у контакта с непрозрачным грунтом/объектами.
-4. Каустики под водой и выключение/включение подводного overlay при пересечении WaterArea.
+В Remote Scene Tree ожидается:
 
-MIT-лицензию Renka см. в `RENKA_LICENSE_MIT.txt`.
+`Player / WaterController / UnderwaterOverlay / ColorRect`
 
-## Известные ограничения Godot screen-reading
+Камера должна содержать созданный рантаймом узел `CameraWaterProbe`.
 
-`hint_screen_texture` и `hint_depth_texture` не захватывают прозрачную геометрию. Кроме того, Godot считает 3D-материалы с `hint_screen_texture` прозрачными; для них SSR не поддерживается. Это ограничение рендер-пайплайна, а не настройка этого WaterBody. Источник: документация Godot 4.8, Screen-reading shaders и Environment.
+Этот контроллер отвечает за обнаружение воды камерой и экранный underwater-эффект. Плавание, плавучесть, сопротивление и движение по воде здесь намеренно не реализованы.
+
+Проверены структура архива, пути ресурсов и соответствие путей текущему `main`. Godot 4.8 runtime в среде подготовки недоступен, поэтому компиляция шейдера и фактическое поведение проверяются после импорта в проект.

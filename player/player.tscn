@@ -53,4 +53,5 @@ fallback_step_sound = SubResource("AudioStreamRandomizer_yhpql")
 script = ExtResource("5_g6k8r")
 race = SubResource("Resource_qjkh3")
 
+# This child is the actual camera-water controller and underwater screen effect.
 [node name="WaterController" parent="." instance=ExtResource("7_water_controller")]
