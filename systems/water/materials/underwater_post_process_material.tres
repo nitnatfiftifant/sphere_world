@@ -1,18 +1,18 @@
-[gd_resource type="ShaderMaterial" format=3 uid="uid://fgqx2b6d0vgx"]
+[gd_resource type="ShaderMaterial" load_steps=2 format=3]
 
-[ext_resource type="Shader" uid="uid://d2rcvv3yyvhms" path="res://systems/water/shaders/underwater_post_process.gdshader" id="1_shader"]
+[ext_resource type="Shader" path="res://systems/water/shaders/underwater_post_process.gdshader" id="1_shader"]
 
 [resource]
 resource_name = "SW_Underwater_PostProcess"
 shader = ExtResource("1_shader")
-shader_parameter/absorption_tint = Color(0.54, 0.78, 0.76, 1)
-shader_parameter/haze_color = Color(0.012, 0.075, 0.075, 1)
-shader_parameter/shaft_color = Color(0.42, 0.72, 0.66, 1)
-shader_parameter/absorption_strength = 0.58
-shader_parameter/haze_strength = 0.13
-shader_parameter/saturation = 0.82
-shader_parameter/distortion_strength = 0.0016
-shader_parameter/distortion_speed = 0.14
-shader_parameter/distortion_scale = 18.0
-shader_parameter/light_shafts_strength = 0.1
-shader_parameter/vignette_strength = 0.04
+shader_parameter/absorption_tint = Color(0.48, 0.75, 0.73, 1)
+shader_parameter/haze_color = Color(0.008, 0.065, 0.068, 1)
+shader_parameter/shaft_color = Color(0.4, 0.7, 0.64, 1)
+shader_parameter/absorption_strength = 0.48
+shader_parameter/haze_strength = 0.1
+shader_parameter/saturation = 0.88
+shader_parameter/distortion_strength = 0.0018
+shader_parameter/distortion_speed = 0.12
+shader_parameter/distortion_scale = 17.0
+shader_parameter/light_shafts_strength = 0.075
+shader_parameter/vignette_strength = 0.045

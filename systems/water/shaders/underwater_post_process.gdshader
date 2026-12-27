@@ -1,20 +1,22 @@
 shader_type canvas_item;
 render_mode unshaded;
 
+// Runs on the topmost CanvasLayer. UnderwaterBackBufferCopy refreshes the
+// screen texture after the level's Panini and PSX post-process layers.
 uniform sampler2D screen_texture : hint_screen_texture, repeat_disable, filter_linear_mipmap;
 
-uniform vec3 absorption_tint : source_color = vec3(0.54, 0.78, 0.76);
-uniform vec3 haze_color : source_color = vec3(0.012, 0.075, 0.075);
-uniform vec3 shaft_color : source_color = vec3(0.42, 0.72, 0.66);
+uniform vec3 absorption_tint : source_color = vec3(0.48, 0.75, 0.73);
+uniform vec3 haze_color : source_color = vec3(0.008, 0.065, 0.068);
+uniform vec3 shaft_color : source_color = vec3(0.40, 0.70, 0.64);
 
-uniform float absorption_strength : hint_range(0.0, 1.0, 0.01) = 0.58;
-uniform float haze_strength : hint_range(0.0, 0.5, 0.01) = 0.13;
-uniform float saturation : hint_range(0.0, 1.5, 0.01) = 0.82;
-uniform float distortion_strength : hint_range(0.0, 0.01, 0.0001) = 0.0016;
-uniform float distortion_speed : hint_range(0.0, 1.0, 0.01) = 0.14;
-uniform float distortion_scale : hint_range(2.0, 80.0, 1.0) = 18.0;
-uniform float light_shafts_strength : hint_range(0.0, 0.4, 0.005) = 0.10;
-uniform float vignette_strength : hint_range(0.0, 0.3, 0.01) = 0.04;
+uniform float absorption_strength : hint_range(0.0, 1.0, 0.01) = 0.48;
+uniform float haze_strength : hint_range(0.0, 0.5, 0.01) = 0.10;
+uniform float saturation : hint_range(0.0, 1.5, 0.01) = 0.88;
+uniform float distortion_strength : hint_range(0.0, 0.01, 0.0001) = 0.0018;
+uniform float distortion_speed : hint_range(0.0, 1.0, 0.01) = 0.12;
+uniform float distortion_scale : hint_range(2.0, 80.0, 1.0) = 17.0;
+uniform float light_shafts_strength : hint_range(0.0, 0.4, 0.005) = 0.075;
+uniform float vignette_strength : hint_range(0.0, 0.3, 0.01) = 0.045;
 
 float hash21(vec2 p) {
 	p = fract(p * vec2(123.34, 456.21));
@@ -40,7 +42,7 @@ void fragment() {
 	float t = TIME * distortion_speed;
 
 	float wave_a = noise2(aspect_uv * distortion_scale + vec2(t, -t * 0.63));
-	float wave_b = noise2(aspect_uv * (distortion_scale * 1.47) + vec2(-t * 0.71, t * 0.82) + 11.3);
+	float wave_b = noise2(aspect_uv * (distortion_scale * 1.53) + vec2(-t * 0.71, t * 0.82) + 11.3);
 	vec2 distortion = vec2(wave_a - 0.5, wave_b - 0.5) * distortion_strength;
 	vec2 sample_uv = clamp(uv + distortion, vec2(0.001), vec2(0.999));
 	vec3 scene_color = textureLod(screen_texture, sample_uv, 0.0).rgb;
@@ -51,12 +53,11 @@ void fragment() {
 	vec3 result = mix(scene_color, absorbed_color, absorption_strength);
 	result = mix(result, haze_color, haze_strength);
 
-	// Broad diagonal light bands, kept subtle and screen-space only.
-	float ray_noise = noise2(aspect_uv * 4.0 + vec2(0.0, -t * 0.18));
-	float ray_phase = uv.x * 9.0 + uv.y * 3.2 + (ray_noise - 0.5) * 1.5 + t * 0.08;
-	float ray_bands = pow(max(0.0, sin(ray_phase)), 10.0);
+	float rays_noise = noise2(aspect_uv * 4.0 + vec2(0.0, -t * 0.18));
+	float rays_phase = uv.x * 9.0 + uv.y * 3.2 + (rays_noise - 0.5) * 1.5 + t * 0.08;
+	float rays = pow(max(0.0, sin(rays_phase)), 10.0);
 	float ray_mask = (1.0 - smoothstep(0.12, 0.92, uv.y)) * noise2(aspect_uv * 7.0 + t * 0.04);
-	result += shaft_color * ray_bands * ray_mask * light_shafts_strength;
+	result += shaft_color * rays * ray_mask * light_shafts_strength;
 
 	vec2 centered = (uv - vec2(0.5)) * vec2(aspect, 1.0);
 	float edge = smoothstep(0.32, 1.05, length(centered));

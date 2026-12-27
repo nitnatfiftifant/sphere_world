@@ -1,24 +1,29 @@
-extends SWWaterBodyRuntime
+extends "res://systems/water/water_body_runtime.gd"
 
-## Collision and query corrections for the existing SWWaterBodyRuntime.
-## Surface generation/subdivision stays in the parent script unchanged.
+## Runtime collision layer for the authored, closed WaterBody mesh.
+## Surface extraction/subdivision stays in water_body_runtime.gd.
 
-const PATCH_WATER_COLLISION_LAYER: int = 1 << 19
+const WATER_AREA_LAYER: int = 1 << 19 # Physics layer 20.
 
 
 func _build_filled_area(mesh_instance: MeshInstance3D, source_mesh: ArrayMesh) -> bool:
+	print("[SWWaterBody] Building collision for '%s': %d surfaces, %d source faces." % [
+		mesh_instance.get_path(),
+		source_mesh.get_surface_count(),
+		int(source_mesh.get_faces().size() / 3)
+	])
+
 	water_area = Area3D.new()
 	water_area.name = "WaterArea"
-	water_area.collision_layer = PATCH_WATER_COLLISION_LAYER
+	water_area.collision_layer = WATER_AREA_LAYER
 	water_area.collision_mask = collision_mask
 	water_area.monitoring = false
 	water_area.monitorable = true
 	water_area.add_to_group("water_areas")
 	mesh_instance.add_child(water_area)
 
-	# The decomposition helper creates a temporary StaticBody3D. We only copy
-	# its convex Shape3D resources into the Area3D; the temporary body itself
-	# must never remain as a physical collider in the scene.
+	# Create the VHACD result on a temporary mesh instance. It generates one
+	# StaticBody3D with several convex CollisionShape3D children.
 	var collision_source := MeshInstance3D.new()
 	collision_source.name = "_WaterVolumeDecompositionSource"
 	collision_source.mesh = source_mesh
@@ -29,7 +34,7 @@ func _build_filled_area(mesh_instance: MeshInstance3D, source_mesh: ArrayMesh) -
 	settings.max_concavity = max_concavity
 	settings.resolution = decomposition_resolution
 	settings.max_num_vertices_per_convex_hull = 48
-	settings.min_volume_per_convex_hull = 0.00001
+	settings.min_volume_per_convex_hull = 0.0001
 	settings.normalize_mesh = true
 
 	collision_source.create_multiple_convex_collisions(settings)
@@ -45,11 +50,14 @@ func _build_filled_area(mesh_instance: MeshInstance3D, source_mesh: ArrayMesh) -
 		water_area.free()
 		water_area = null
 		push_error(
-			"[SWWaterBody] Convex decomposition produced no StaticBody3D. " +
-			"Check that the complete WaterBody mesh is closed and manifold."
+			"[SWWaterBody] VHACD returned no StaticBody3D for '%s'. " % name +
+			"The volume mesh could not be decomposed."
 		)
 		return false
 
+	# The temporary source and WaterArea are siblings under the same imported
+	# MeshInstance3D. Convert each generated shape's world transform to the
+	# WaterArea's local space before copying it.
 	var area_inverse := water_area.global_transform.affine_inverse()
 	var copied_shape_count := 0
 	for child in generated_body.get_children():
@@ -60,94 +68,45 @@ func _build_filled_area(mesh_instance: MeshInstance3D, source_mesh: ArrayMesh) -
 		if source_shape.shape == null:
 			continue
 
-		var area_shape := CollisionShape3D.new()
-		area_shape.name = "WaterVolumeHull_%02d" % copied_shape_count
-		area_shape.shape = source_shape.shape
-		area_shape.transform = area_inverse * source_shape.global_transform
-		area_shape.disabled = false
-		water_area.add_child(area_shape)
+		var target_shape := CollisionShape3D.new()
+		target_shape.name = "WaterVolumeHull_%02d" % copied_shape_count
+		target_shape.shape = source_shape.shape
+		target_shape.transform = area_inverse * source_shape.global_transform
+		target_shape.disabled = false
+		water_area.add_child(target_shape)
 		copied_shape_count += 1
 
-	# The generated body and its original CollisionShape3D nodes are temporary.
 	collision_source.free()
 
 	if copied_shape_count == 0:
 		water_area.free()
 		water_area = null
-		push_error(
-			"[SWWaterBody] Convex decomposition returned zero usable shapes. " +
-			"No water collision has been installed."
-		)
+		push_error("[SWWaterBody] VHACD returned a StaticBody3D, but it contained no usable collision shapes.")
 		return false
 
+	# This MUST remain enabled: CharacterController relies on body_entered and
+	# body_exited to maintain its is_in_water state. monitorable also allows
+	# the camera's Area3D probe to detect this WaterArea.
 	water_area.body_entered.connect(_on_water_area_body_entered)
 	water_area.body_exited.connect(_on_water_area_body_exited)
 	water_area.monitoring = true
 
-	print(
-		"[SWWaterBody] Collision ready: %d convex hulls, layer %d, mask %d, source faces %d." % [
-			copied_shape_count,
-			water_area.collision_layer,
-			water_area.collision_mask,
-			int(source_mesh.get_faces().size() / 3)
-		]
-	)
+	water_area.body_entered.connect(_debug_body_entered)
+	water_area.body_exited.connect(_debug_body_exited)
+
+	print("[SWWaterBody] Collision ready: %d convex hulls | layer=%d mask=%d monitoring=%s monitorable=%s." % [
+		copied_shape_count,
+		water_area.collision_layer,
+		water_area.collision_mask,
+		str(water_area.monitoring),
+		str(water_area.monitorable)
+	])
 	return true
 
 
-func is_point_inside_water(world_position: Vector3) -> bool:
-	if water_area == null or not is_instance_valid(water_area):
-		return false
-	if not water_area.is_inside_tree():
-		return false
-
-	var world := get_world_3d()
-	if world == null:
-		return false
-
-	var query := PhysicsPointQueryParameters3D.new()
-	query.position = world_position
-	query.collision_mask = PATCH_WATER_COLLISION_LAYER
-	query.collide_with_areas = true
-	query.collide_with_bodies = false
-
-	var hits := world.direct_space_state.intersect_point(query, 64)
-	for hit in hits:
-		if hit.get("collider") == water_area:
-			return true
-	return false
+func _debug_body_entered(body: Node3D) -> void:
+	print("[SWWaterBody] Body entered WaterArea: %s" % body.get_path())
 
 
-func is_body_inside_water(body: Node) -> bool:
-	if body == null or not is_instance_valid(body):
-		return false
-	if water_area == null or not is_instance_valid(water_area):
-		return false
-	if not water_area.is_inside_tree():
-		return false
-
-	var world := get_world_3d()
-	if world == null:
-		return false
-
-	var collision_nodes := body.find_children("*", "CollisionShape3D", true, false)
-	for node in collision_nodes:
-		var body_shape := node as CollisionShape3D
-		if body_shape == null or body_shape.disabled or body_shape.shape == null:
-			continue
-
-		var query := PhysicsShapeQueryParameters3D.new()
-		query.shape = body_shape.shape
-		query.transform = body_shape.global_transform
-		query.collision_mask = PATCH_WATER_COLLISION_LAYER
-		query.collide_with_areas = true
-		query.collide_with_bodies = false
-
-		var hits := world.direct_space_state.intersect_shape(query, 64)
-		for hit in hits:
-			if hit.get("collider") == water_area:
-				return true
-
-	# Preserve the original Area3D signal result as a fallback for bodies that
-	# have no CollisionShape3D child (or use a custom PhysicsServer shape).
-	return super.is_body_inside_water(body)
+func _debug_body_exited(body: Node3D) -> void:
+	print("[SWWaterBody] Body exited WaterArea: %s" % body.get_path())
