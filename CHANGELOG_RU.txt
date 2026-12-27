@@ -1,0 +1,23 @@
+Stage 3 — Regional geometry with shared Texture2DArray
+
+Added:
+- sw_environment_texture_array_data.gd
+- sw_environment_region_mesh_library.gd
+- build_environment_texture_array.gd
+- bake_region_meshes.gd
+- new sw_environment_renderer.gd
+- updated create_renderer_preview.gd
+- shared Texture2DArray regional shader
+
+Replaces:
+- environment/runtime/sw_environment_renderer.gd
+- environment/editor/create_renderer_preview.gd
+- environment/shaders/sw_environment_merged.gdshader
+
+Does not replace or delete:
+- environment/data/placement_database.tres
+- environment/data/species_library.tres
+- environment/data/spatial_index.tres
+- level/level.tscn
+- assets/trees/meshes, models, textures or Palette
+- legacy Generated MultiMeshes

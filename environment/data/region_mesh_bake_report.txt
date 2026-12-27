@@ -1,0 +1,144 @@
+SphereWorld baked regional environment geometry
+Source database: res://environment/data/placement_database.tres
+Source spatial index: res://environment/data/spatial_index.tres
+Texture array: res://environment/data/vegetation_texture_array_data.res
+Texture layers: 45
+
+Region 000 | placements=78 | vertices=7535 | triangles=3804 | bounds_diagonal=609.8 m
+Region 001 | placements=79 | vertices=7157 | triangles=3604 | bounds_diagonal=583.4 m
+Region 002 | placements=79 | vertices=7388 | triangles=3712 | bounds_diagonal=500.8 m
+Region 003 | placements=79 | vertices=7435 | triangles=3676 | bounds_diagonal=627.5 m
+Region 004 | placements=78 | vertices=6966 | triangles=3480 | bounds_diagonal=543.6 m
+Region 005 | placements=79 | vertices=7322 | triangles=3640 | bounds_diagonal=640.7 m
+Region 006 | placements=79 | vertices=7176 | triangles=3568 | bounds_diagonal=478.2 m
+Region 007 | placements=79 | vertices=7252 | triangles=3568 | bounds_diagonal=462.5 m
+Region 008 | placements=78 | vertices=7493 | triangles=3732 | bounds_diagonal=566.7 m
+Region 009 | placements=79 | vertices=7532 | triangles=3712 | bounds_diagonal=602.8 m
+Region 010 | placements=79 | vertices=7488 | triangles=3712 | bounds_diagonal=585.0 m
+Region 011 | placements=79 | vertices=7281 | triangles=3604 | bounds_diagonal=499.0 m
+Region 012 | placements=79 | vertices=7444 | triangles=3712 | bounds_diagonal=507.5 m
+Region 013 | placements=79 | vertices=6844 | triangles=3424 | bounds_diagonal=566.0 m
+Region 014 | placements=79 | vertices=7277 | triangles=3604 | bounds_diagonal=624.5 m
+Region 015 | placements=79 | vertices=7501 | triangles=3748 | bounds_diagonal=601.5 m
+Region 016 | placements=78 | vertices=6780 | triangles=3408 | bounds_diagonal=536.7 m
+Region 017 | placements=79 | vertices=7019 | triangles=3532 | bounds_diagonal=584.7 m
+Region 018 | placements=79 | vertices=7229 | triangles=3604 | bounds_diagonal=591.7 m
+Region 019 | placements=79 | vertices=7412 | triangles=3712 | bounds_diagonal=544.4 m
+Region 020 | placements=78 | vertices=7116 | triangles=3552 | bounds_diagonal=635.0 m
+Region 021 | placements=79 | vertices=6966 | triangles=3496 | bounds_diagonal=733.1 m
+Region 022 | placements=79 | vertices=7103 | triangles=3532 | bounds_diagonal=621.5 m
+Region 023 | placements=79 | vertices=7123 | triangles=3532 | bounds_diagonal=574.1 m
+Region 024 | placements=78 | vertices=7063 | triangles=3516 | bounds_diagonal=597.8 m
+Region 025 | placements=79 | vertices=7168 | triangles=3568 | bounds_diagonal=836.4 m
+Region 026 | placements=79 | vertices=7245 | triangles=3604 | bounds_diagonal=577.5 m
+Region 027 | placements=79 | vertices=7290 | triangles=3640 | bounds_diagonal=676.6 m
+Region 028 | placements=79 | vertices=7351 | triangles=3676 | bounds_diagonal=595.5 m
+Region 029 | placements=79 | vertices=7529 | triangles=3748 | bounds_diagonal=473.0 m
+Region 030 | placements=79 | vertices=7347 | triangles=3676 | bounds_diagonal=588.2 m
+Region 031 | placements=79 | vertices=7590 | triangles=3784 | bounds_diagonal=637.5 m
+Region 032 | placements=78 | vertices=7161 | triangles=3588 | bounds_diagonal=520.5 m
+Region 033 | placements=79 | vertices=7456 | triangles=3712 | bounds_diagonal=553.3 m
+Region 034 | placements=79 | vertices=7541 | triangles=3748 | bounds_diagonal=502.4 m
+Region 035 | placements=79 | vertices=7010 | triangles=3496 | bounds_diagonal=514.2 m
+Region 036 | placements=78 | vertices=7432 | triangles=3696 | bounds_diagonal=558.9 m
+Region 037 | placements=79 | vertices=6957 | triangles=3460 | bounds_diagonal=541.1 m
+Region 038 | placements=79 | vertices=6962 | triangles=3496 | bounds_diagonal=523.5 m
+Region 039 | placements=79 | vertices=6970 | triangles=3496 | bounds_diagonal=492.1 m
+Region 040 | placements=78 | vertices=7039 | triangles=3516 | bounds_diagonal=545.8 m
+Region 041 | placements=79 | vertices=7323 | triangles=3676 | bounds_diagonal=515.5 m
+Region 042 | placements=79 | vertices=7631 | triangles=3820 | bounds_diagonal=477.8 m
+Region 043 | placements=79 | vertices=7303 | triangles=3676 | bounds_diagonal=494.1 m
+Region 044 | placements=79 | vertices=6762 | triangles=3352 | bounds_diagonal=473.3 m
+Region 045 | placements=79 | vertices=6896 | triangles=3424 | bounds_diagonal=475.5 m
+Region 046 | placements=79 | vertices=6860 | triangles=3424 | bounds_diagonal=545.0 m
+Region 047 | placements=79 | vertices=7115 | triangles=3532 | bounds_diagonal=554.3 m
+Region 048 | placements=78 | vertices=6792 | triangles=3408 | bounds_diagonal=488.9 m
+Region 049 | placements=79 | vertices=7116 | triangles=3568 | bounds_diagonal=521.3 m
+Region 050 | placements=79 | vertices=7566 | triangles=3784 | bounds_diagonal=541.8 m
+Region 051 | placements=79 | vertices=6965 | triangles=3460 | bounds_diagonal=543.9 m
+Region 052 | placements=79 | vertices=7002 | triangles=3496 | bounds_diagonal=544.0 m
+Region 053 | placements=79 | vertices=7501 | triangles=3748 | bounds_diagonal=623.7 m
+Region 054 | placements=79 | vertices=7768 | triangles=3856 | bounds_diagonal=587.2 m
+Region 055 | placements=79 | vertices=6742 | triangles=3352 | bounds_diagonal=694.8 m
+Region 056 | placements=78 | vertices=6929 | triangles=3444 | bounds_diagonal=525.5 m
+Region 057 | placements=79 | vertices=7407 | triangles=3676 | bounds_diagonal=587.0 m
+Region 058 | placements=79 | vertices=7196 | triangles=3568 | bounds_diagonal=551.3 m
+Region 059 | placements=79 | vertices=7111 | triangles=3532 | bounds_diagonal=645.0 m
+Region 060 | placements=79 | vertices=7396 | triangles=3712 | bounds_diagonal=652.0 m
+Region 061 | placements=79 | vertices=7111 | triangles=3532 | bounds_diagonal=735.4 m
+Region 062 | placements=79 | vertices=7026 | triangles=3496 | bounds_diagonal=464.7 m
+Region 063 | placements=79 | vertices=7460 | triangles=3712 | bounds_diagonal=667.3 m
+Region 064 | placements=78 | vertices=6971 | triangles=3516 | bounds_diagonal=521.8 m
+Region 065 | placements=79 | vertices=6913 | triangles=3460 | bounds_diagonal=619.5 m
+Region 066 | placements=79 | vertices=6694 | triangles=3352 | bounds_diagonal=532.3 m
+Region 067 | placements=79 | vertices=7153 | triangles=3604 | bounds_diagonal=493.4 m
+Region 068 | placements=78 | vertices=7392 | triangles=3696 | bounds_diagonal=518.1 m
+Region 069 | placements=79 | vertices=7849 | triangles=3892 | bounds_diagonal=555.6 m
+Region 070 | placements=79 | vertices=6872 | triangles=3424 | bounds_diagonal=747.9 m
+Region 071 | placements=79 | vertices=7303 | triangles=3676 | bounds_diagonal=683.1 m
+Region 072 | placements=78 | vertices=6893 | triangles=3444 | bounds_diagonal=698.1 m
+Region 073 | placements=79 | vertices=7282 | triangles=3640 | bounds_diagonal=640.8 m
+Region 074 | placements=79 | vertices=7241 | triangles=3604 | bounds_diagonal=603.2 m
+Region 075 | placements=79 | vertices=7148 | triangles=3568 | bounds_diagonal=457.2 m
+Region 076 | placements=79 | vertices=7156 | triangles=3568 | bounds_diagonal=532.9 m
+Region 077 | placements=79 | vertices=7359 | triangles=3676 | bounds_diagonal=580.7 m
+Region 078 | placements=79 | vertices=6994 | triangles=3496 | bounds_diagonal=564.9 m
+Region 079 | placements=79 | vertices=6820 | triangles=3424 | bounds_diagonal=600.0 m
+Region 080 | placements=78 | vertices=7278 | triangles=3624 | bounds_diagonal=521.0 m
+Region 081 | placements=79 | vertices=6754 | triangles=3352 | bounds_diagonal=605.0 m
+Region 082 | placements=79 | vertices=7099 | triangles=3532 | bounds_diagonal=686.4 m
+Region 083 | placements=79 | vertices=7221 | triangles=3604 | bounds_diagonal=651.2 m
+Region 084 | placements=79 | vertices=7342 | triangles=3640 | bounds_diagonal=418.3 m
+Region 085 | placements=79 | vertices=6937 | triangles=3460 | bounds_diagonal=530.4 m
+Region 086 | placements=79 | vertices=7586 | triangles=3784 | bounds_diagonal=571.3 m
+Region 087 | placements=79 | vertices=7083 | triangles=3532 | bounds_diagonal=539.9 m
+Region 088 | placements=78 | vertices=7002 | triangles=3480 | bounds_diagonal=462.9 m
+Region 089 | placements=79 | vertices=7473 | triangles=3748 | bounds_diagonal=467.6 m
+Region 090 | placements=79 | vertices=7675 | triangles=3820 | bounds_diagonal=550.5 m
+Region 091 | placements=79 | vertices=6868 | triangles=3424 | bounds_diagonal=622.4 m
+Region 092 | placements=79 | vertices=7282 | triangles=3640 | bounds_diagonal=565.5 m
+Region 093 | placements=79 | vertices=7139 | triangles=3532 | bounds_diagonal=421.8 m
+Region 094 | placements=79 | vertices=6840 | triangles=3424 | bounds_diagonal=618.8 m
+Region 095 | placements=79 | vertices=7006 | triangles=3496 | bounds_diagonal=594.0 m
+Region 096 | placements=78 | vertices=7035 | triangles=3516 | bounds_diagonal=657.3 m
+Region 097 | placements=79 | vertices=7107 | triangles=3532 | bounds_diagonal=614.5 m
+Region 098 | placements=79 | vertices=7472 | triangles=3712 | bounds_diagonal=739.9 m
+Region 099 | placements=79 | vertices=6718 | triangles=3352 | bounds_diagonal=628.5 m
+Region 100 | placements=78 | vertices=6986 | triangles=3480 | bounds_diagonal=789.4 m
+Region 101 | placements=79 | vertices=7386 | triangles=3640 | bounds_diagonal=507.8 m
+Region 102 | placements=79 | vertices=6783 | triangles=3388 | bounds_diagonal=585.1 m
+Region 103 | placements=79 | vertices=7022 | triangles=3496 | bounds_diagonal=558.9 m
+Region 104 | placements=78 | vertices=7169 | triangles=3588 | bounds_diagonal=532.2 m
+Region 105 | placements=79 | vertices=7128 | triangles=3568 | bounds_diagonal=579.4 m
+Region 106 | placements=79 | vertices=7131 | triangles=3532 | bounds_diagonal=597.8 m
+Region 107 | placements=79 | vertices=7374 | triangles=3640 | bounds_diagonal=432.6 m
+Region 108 | placements=79 | vertices=6993 | triangles=3460 | bounds_diagonal=445.8 m
+Region 109 | placements=79 | vertices=7212 | triangles=3568 | bounds_diagonal=489.4 m
+Region 110 | placements=79 | vertices=7522 | triangles=3784 | bounds_diagonal=518.3 m
+Region 111 | placements=79 | vertices=6953 | triangles=3460 | bounds_diagonal=497.1 m
+Region 112 | placements=78 | vertices=7380 | triangles=3696 | bounds_diagonal=485.0 m
+Region 113 | placements=79 | vertices=6920 | triangles=3424 | bounds_diagonal=472.2 m
+Region 114 | placements=79 | vertices=7825 | triangles=3892 | bounds_diagonal=491.6 m
+Region 115 | placements=79 | vertices=7330 | triangles=3640 | bounds_diagonal=513.4 m
+Region 116 | placements=79 | vertices=7355 | triangles=3676 | bounds_diagonal=697.0 m
+Region 117 | placements=79 | vertices=7371 | triangles=3676 | bounds_diagonal=591.8 m
+Region 118 | placements=79 | vertices=7071 | triangles=3532 | bounds_diagonal=514.7 m
+Region 119 | placements=79 | vertices=7042 | triangles=3496 | bounds_diagonal=541.3 m
+Region 120 | placements=78 | vertices=7201 | triangles=3588 | bounds_diagonal=572.9 m
+Region 121 | placements=79 | vertices=7185 | triangles=3604 | bounds_diagonal=574.7 m
+Region 122 | placements=79 | vertices=7205 | triangles=3604 | bounds_diagonal=493.8 m
+Region 123 | placements=79 | vertices=7307 | triangles=3676 | bounds_diagonal=537.0 m
+Region 124 | placements=79 | vertices=6896 | triangles=3424 | bounds_diagonal=546.7 m
+Region 125 | placements=79 | vertices=7169 | triangles=3604 | bounds_diagonal=463.3 m
+Region 126 | placements=79 | vertices=6905 | triangles=3460 | bounds_diagonal=596.1 m
+Region 127 | placements=79 | vertices=7241 | triangles=3604 | bounds_diagonal=471.1 m
+
+Summary:
+Placements: 10091
+Regions: 128
+Regional meshes: 128
+Mesh surfaces: 128
+Vertices: 919947
+Triangles: 458780
+Maximum vertices in one region: 7849
+Validation: passed after save/reload
