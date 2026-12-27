@@ -155,7 +155,6 @@ func _physics_process(delta: float) -> void:
 	var foot_pos := global_position - up * foot_offset
 	_update_surface_state(foot_pos, up)
 	_update_water_state()
-	_update_camera_water_state()
 
 	# Water buoyancy, drag, swimming and radial submersion are intentionally
 	# disabled. The player always uses normal planetary gravity and jumping.
@@ -204,6 +203,10 @@ func _physics_process(delta: float) -> void:
 	_curr_pos = global_position
 	_prev_quat = _curr_quat
 	_curr_quat = global_transform.basis.get_rotation_quaternion()
+
+	# Query after movement and after refreshing the interpolation endpoints.
+	# This uses the same interpolated camera-pivot position as _update_camera_visual().
+	_update_camera_water_state()
 
 
 func _update_water_state() -> void:
@@ -256,9 +259,10 @@ func _update_camera_water_state() -> void:
 	if _camera_water_query == null:
 		return
 
-	# The camera is positioned at the CharacterBody origin plus this local offset.
-	# Query the physics space directly instead of adding another Area3D sensor.
-	_camera_water_query.position = global_position + global_transform.basis * camera_offset
+	# Query at the exact interpolated Head position used by _update_camera_visual().
+	# In player.tscn, Camera3D is located at the Head origin, so this is the
+	# actual view-camera position rather than the CharacterBody's raw physics pose.
+	_camera_water_query.position = _get_interpolated_camera_position()
 	var hits := get_world_3d().direct_space_state.intersect_point(_camera_water_query, 32)
 	var detected_underwater := false
 
@@ -276,3 +280,11 @@ func _update_camera_water_state() -> void:
 		print("[Player] Camera entered water.")
 	else:
 		print("[Player] Camera exited water.")
+
+func _get_interpolated_camera_position() -> Vector3:
+	var interpolation_fraction := Engine.get_physics_interpolation_fraction()
+	var interpolated_position := _prev_pos.lerp(_curr_pos, interpolation_fraction)
+	var interpolated_basis := Basis(
+		_prev_quat.slerp(_curr_quat, interpolation_fraction)
+	).orthonormalized()
+	return interpolated_position + interpolated_basis * camera_offset
