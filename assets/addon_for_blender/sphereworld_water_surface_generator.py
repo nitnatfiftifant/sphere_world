@@ -1,34 +1,44 @@
 bl_info = {
     "name": "SphereWorld Water Surface Generator",
     "author": "SphereWorld",
-    "version": (0, 1, 1),
+    "version": (0, 8, 0),
     "blender": (4, 5, 0),
     "location": "View3D > Sidebar > SW Water",
-    "description": "Generate one water surface mesh from all painted SphereWorld Water Regions",
+    "description": "Reconstruct water surfaces from painted SphereWorld regions",
     "category": "3D View",
 }
 
-"""SphereWorld Water Surface Generator 0.1.0
+"""SphereWorld Water Surface Generator 0.8.0
 
-Prototype stage 0.1.1:
-- Reads SW_WaterRegionID (INT/FACE) from the evaluated Planet_Surface.
-- Extracts every face with Region ID > 0 into one generated mesh object.
-- Keeps disconnected regions/islands as disconnected mesh components in that object.
-- Converts evaluated planet geometry into SphereWorld Root local space.
-- Optionally subdivides and relaxes interior vertices while keeping the patch boundary fixed.
-- Applies a small normal offset to reduce z-fighting.
-- Does not modify the planet, Surface ID, Scatter, materials, or legacy WaterBody assets.
+The region attribute is a footprint, not a finished water mesh.
 
-This is a surface extraction/preview generator, not yet a watertight water volume,
-hydrodynamic level solver, or final Godot export pipeline.
+This version deliberately avoids QuadriFlow. QuadriFlow rejected the user's
+main region because its boundary graph was branched, failed on another region,
+and returned inconsistent boundaries on tiny patches.
+
+Generation:
+- Read all evaluated faces carrying SW_WaterRegionID > 0.
+- Split only by edge connectivity. Boundary vertices are NOT required to have
+  degree two; branches, holes and multiple boundary loops are allowed.
+- Subdivide the region triangles using shared edge midpoints.
+- Pin every vertex on an open or non-manifold region edge.
+- Relax only interior vertices toward the harmonic/minimal-surface solution.
+  This is the actual reconstruction step: interior terrain relief is removed
+  while the painted shoreline remains fixed.
+- Combine every processed component into one output object.
+
+This is an open water surface preview. It is not a closed volume, a physical
+fluid simulation, or an exact underwater-containment representation.
 """
 
 import bpy
-import bmesh
-import json
-from collections import Counter
-from mathutils import Vector, Matrix
+from collections import defaultdict
+from bpy.props import IntProperty, FloatProperty
 
+
+# -----------------------------------------------------------------------------
+# SphereWorld data contract
+# -----------------------------------------------------------------------------
 
 WORLD_ROOT_FLAG = "swp_is_world_root"
 PLANET_NAME_KEY = "swp_surface_mesh_name"
@@ -36,16 +46,322 @@ PLANET_ROLE_KEY = "swp_geometry_role"
 PLANET_ROLE_VALUE = "planet_surface"
 
 REGION_ATTRIBUTE = "SW_WaterRegionID"
+
 GENERATED_FLAG = "sww_generated_water_surface"
+GENERATED_ROOT_KEY = "sww_generated_for_root"
 GENERATED_OBJECT_NAME = "SW_Generated_Water_Surface"
 GENERATED_COLLECTION_NAME = "SW Generated Water"
-MATERIAL_NAME = "SW_Water_Region_Surface"
+GENERATED_MATERIAL_NAME = "SW_Water_Region_Surface"
 REPORT_TEXT_NAME = "SW_Water_Surface_Generation_Report"
 
+MAX_GENERATED_FACES = 750000
 
-# ---------------------------------------------------------------------------
-# SphereWorld lookup (kept compatible with the Water Regions prototype)
-# ---------------------------------------------------------------------------
+
+# -----------------------------------------------------------------------------
+# Vector / topology helpers (pure Python, so the geometry core can be tested
+# without launching Blender).
+# -----------------------------------------------------------------------------
+
+
+def _v_add(a, b):
+    return (a[0] + b[0], a[1] + b[1], a[2] + b[2])
+
+
+def _v_sub(a, b):
+    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
+
+
+def _v_mul(a, scalar):
+    return (a[0] * scalar, a[1] * scalar, a[2] * scalar)
+
+
+def _v_dot(a, b):
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+
+def _v_length(a):
+    return _v_dot(a, a) ** 0.5
+
+
+def _v_normalize(a):
+    length = _v_length(a)
+    if length <= 1.0e-12:
+        return (0.0, 0.0, 0.0)
+    return _v_mul(a, 1.0 / length)
+
+
+def _edge_key(a, b):
+    return (a, b) if a < b else (b, a)
+
+
+def _triangle_edges(triangle):
+    a, b, c = triangle
+    return (_edge_key(a, b), _edge_key(b, c), _edge_key(c, a))
+
+
+def _build_face_components(triangles):
+    """Split triangles by shared edges, including edges with >2 incident faces."""
+    edge_faces = defaultdict(list)
+    for face_index, triangle in enumerate(triangles):
+        for edge in _triangle_edges(triangle):
+            edge_faces[edge].append(face_index)
+
+    parent = list(range(len(triangles)))
+
+    def find(value):
+        while parent[value] != value:
+            parent[value] = parent[parent[value]]
+            value = parent[value]
+        return value
+
+    def union(a, b):
+        ra = find(a)
+        rb = find(b)
+        if ra != rb:
+            parent[rb] = ra
+
+    for adjacent_faces in edge_faces.values():
+        if len(adjacent_faces) > 1:
+            first = adjacent_faces[0]
+            for other in adjacent_faces[1:]:
+                union(first, other)
+
+    grouped = defaultdict(list)
+    for face_index in range(len(triangles)):
+        grouped[find(face_index)].append(face_index)
+    return [grouped[key] for key in sorted(grouped, key=lambda key: min(grouped[key]))]
+
+
+def _edge_incidence(faces):
+    counts = defaultdict(int)
+    for face in faces:
+        for edge in _triangle_edges(face):
+            counts[edge] += 1
+    return counts
+
+
+def _extract_component(source_positions, source_triangles, face_indices):
+    source_vertex_ids = sorted({
+        vertex_index
+        for face_index in face_indices
+        for vertex_index in source_triangles[face_index]
+    })
+    remap = {source_id: local_id for local_id, source_id in enumerate(source_vertex_ids)}
+    vertices = [source_positions[source_id] for source_id in source_vertex_ids]
+    faces = [tuple(remap[index] for index in source_triangles[face_index]) for face_index in face_indices]
+
+    incidence = _edge_incidence(faces)
+    boundary_edges = [edge for edge, count in incidence.items() if count == 1]
+    nonmanifold_edges = [edge for edge, count in incidence.items() if count > 2]
+    # A component without any edge separating it from unassigned terrain has no
+    # shoreline constraints. Its water level is underdetermined, so do not
+    # silently collapse it toward a point.
+    if not boundary_edges and not nonmanifold_edges:
+        raise ValueError("component has no shoreline boundary; no surface can be reconstructed from its footprint")
+
+    pinned = set()
+    for a, b in boundary_edges + nonmanifold_edges:
+        pinned.add(a)
+        pinned.add(b)
+
+    boundary_degree = defaultdict(int)
+    for a, b in boundary_edges:
+        boundary_degree[a] += 1
+        boundary_degree[b] += 1
+    branched_vertices = sum(1 for degree in boundary_degree.values() if degree != 2)
+
+    return vertices, faces, pinned, len(boundary_edges), len(nonmanifold_edges), branched_vertices
+
+
+def _subdivide_triangles(vertices, faces, levels):
+    """Uniform 1-to-4 triangle subdivision with shared midpoint vertices."""
+    current_vertices = list(vertices)
+    current_faces = list(faces)
+
+    for _ in range(levels):
+        midpoint_cache = {}
+
+        def midpoint(a, b):
+            edge = _edge_key(a, b)
+            cached = midpoint_cache.get(edge)
+            if cached is not None:
+                return cached
+            pa = current_vertices[a]
+            pb = current_vertices[b]
+            point = (
+                0.5 * (pa[0] + pb[0]),
+                0.5 * (pa[1] + pb[1]),
+                0.5 * (pa[2] + pb[2]),
+            )
+            index = len(current_vertices)
+            current_vertices.append(point)
+            midpoint_cache[edge] = index
+            return index
+
+        refined = []
+        for a, b, c in current_faces:
+            ab = midpoint(a, b)
+            bc = midpoint(b, c)
+            ca = midpoint(c, a)
+            refined.extend((
+                (a, ab, ca),
+                (ab, b, bc),
+                (ca, bc, c),
+                (ab, bc, ca),
+            ))
+        current_faces = refined
+
+    return current_vertices, current_faces
+
+
+def _find_boundary_vertices(faces):
+    incidence = _edge_incidence(faces)
+    boundary_edges = [edge for edge, count in incidence.items() if count == 1]
+    nonmanifold_edges = [edge for edge, count in incidence.items() if count > 2]
+    pinned = set()
+    for a, b in boundary_edges + nonmanifold_edges:
+        pinned.add(a)
+        pinned.add(b)
+    return pinned, len(boundary_edges), len(nonmanifold_edges)
+
+
+def _build_neighbors(vertex_count, faces):
+    neighbors = [set() for _ in range(vertex_count)]
+    for a, b, c in faces:
+        neighbors[a].update((b, c))
+        neighbors[b].update((a, c))
+        neighbors[c].update((a, b))
+    return [tuple(sorted(items)) for items in neighbors]
+
+
+def _harmonic_relax(vertices, faces, pinned, iterations, strength):
+    """Move interior vertices toward the fixed-boundary harmonic surface."""
+    if iterations <= 0:
+        return list(vertices)
+
+    neighbors = _build_neighbors(len(vertices), faces)
+    current = list(vertices)
+
+    for _ in range(iterations):
+        updated = list(current)
+        for index, adjacent in enumerate(neighbors):
+            if index in pinned or not adjacent:
+                continue
+            sx = sy = sz = 0.0
+            for neighbor_index in adjacent:
+                point = current[neighbor_index]
+                sx += point[0]
+                sy += point[1]
+                sz += point[2]
+            inv_count = 1.0 / len(adjacent)
+            average = (sx * inv_count, sy * inv_count, sz * inv_count)
+            point = current[index]
+            updated[index] = (
+                point[0] + strength * (average[0] - point[0]),
+                point[1] + strength * (average[1] - point[1]),
+                point[2] + strength * (average[2] - point[2]),
+            )
+        current = updated
+
+    return current
+
+
+def _compute_vertex_normals(vertices, faces):
+    normals = [[0.0, 0.0, 0.0] for _ in vertices]
+    for a, b, c in faces:
+        pa, pb, pc = vertices[a], vertices[b], vertices[c]
+        ab = _v_sub(pb, pa)
+        ac = _v_sub(pc, pa)
+        # Area-weighted face normal.
+        nx = ab[1] * ac[2] - ab[2] * ac[1]
+        ny = ab[2] * ac[0] - ab[0] * ac[2]
+        nz = ab[0] * ac[1] - ab[1] * ac[0]
+        for index in (a, b, c):
+            normals[index][0] += nx
+            normals[index][1] += ny
+            normals[index][2] += nz
+    return [_v_normalize(tuple(normal)) for normal in normals]
+
+
+def _reconstruct_component(
+    source_vertices,
+    source_faces,
+    subdivision_levels,
+    smoothing_iterations,
+    smoothing_strength,
+    normal_offset,
+):
+    """Create a denser membrane, relax it to the harmonic surface, keep shore fixed."""
+    source_pinned, source_boundary_edges, source_nonmanifold_edges, branched_vertices = _boundary_summary(source_faces)
+    if source_boundary_edges == 0 and source_nonmanifold_edges == 0:
+        raise ValueError("component has no shoreline boundary")
+
+    refined_vertices, refined_faces = _subdivide_triangles(
+        source_vertices,
+        source_faces,
+        subdivision_levels,
+    )
+    pinned, refined_boundary_edges, refined_nonmanifold_edges = _find_boundary_vertices(refined_faces)
+    if not pinned:
+        raise RuntimeError("could not identify shoreline vertices after subdivision")
+
+    before = list(refined_vertices)
+    relaxed = _harmonic_relax(
+        refined_vertices,
+        refined_faces,
+        pinned,
+        smoothing_iterations,
+        smoothing_strength,
+    )
+
+    if normal_offset != 0.0:
+        normals = _compute_vertex_normals(relaxed, refined_faces)
+        relaxed = [
+            _v_add(point, _v_mul(normal, normal_offset))
+            for point, normal in zip(relaxed, normals)
+        ]
+
+    displacement = [
+        _v_length(_v_sub(after, original))
+        for original, after in zip(before, relaxed)
+    ]
+    mean_displacement = sum(displacement) / len(displacement) if displacement else 0.0
+    max_displacement = max(displacement, default=0.0)
+
+    return (
+        relaxed,
+        refined_faces,
+        len(source_faces),
+        source_boundary_edges,
+        source_nonmanifold_edges,
+        branched_vertices,
+        refined_boundary_edges,
+        refined_nonmanifold_edges,
+        mean_displacement,
+        max_displacement,
+    )
+
+
+def _boundary_summary(faces):
+    incidence = _edge_incidence(faces)
+    boundary_edges = [edge for edge, count in incidence.items() if count == 1]
+    nonmanifold_edges = [edge for edge, count in incidence.items() if count > 2]
+    degree = defaultdict(int)
+    for a, b in boundary_edges:
+        degree[a] += 1
+        degree[b] += 1
+    branched = sum(1 for value in degree.values() if value != 2)
+    pinned = set()
+    for a, b in boundary_edges + nonmanifold_edges:
+        pinned.add(a)
+        pinned.add(b)
+    return pinned, len(boundary_edges), len(nonmanifold_edges), branched
+
+
+# -----------------------------------------------------------------------------
+# SphereWorld lookup
+# -----------------------------------------------------------------------------
+
 
 def _is_world_root(obj):
     return obj is not None and bool(obj.get(WORLD_ROOT_FLAG, False))
@@ -88,43 +404,31 @@ def _find_world_root(context):
     if root is not None:
         return root
 
-    selected_roots = [
-        obj for obj in getattr(context, "selected_objects", ())
-        if _is_world_root(obj)
-    ]
+    selected_roots = [obj for obj in getattr(context, "selected_objects", ()) if _is_world_root(obj)]
     if len(selected_roots) == 1:
         return selected_roots[0]
 
     scene = getattr(context, "scene", None)
     roots = [obj for obj in scene.objects if _is_world_root(obj)] if scene else []
     if active is not None:
-        exact = [
-            candidate for candidate in roots
-            if str(candidate.get(PLANET_NAME_KEY, "")) == active.name
-        ]
+        exact = [obj for obj in roots if str(obj.get(PLANET_NAME_KEY, "")) == active.name]
         if len(exact) == 1:
             return exact[0]
 
-        active_collections = {
-            collection.name_full
-            for collection in getattr(active, "users_collection", ())
-        }
-        matches = []
+        active_collections = {collection.name_full for collection in getattr(active, "users_collection", ())}
+        collection_matches = []
         if active_collections:
             for candidate in roots:
-                root_collections = {
-                    collection.name_full
-                    for collection in _iter_root_collections(candidate)
-                }
-                if active_collections.intersection(root_collections):
-                    matches.append(candidate)
-        if len(matches) == 1:
-            return matches[0]
+                root_collection_names = {collection.name_full for collection in _iter_root_collections(candidate)}
+                if active_collections.intersection(root_collection_names):
+                    collection_matches.append(candidate)
+        if len(collection_matches) == 1:
+            return collection_matches[0]
 
     return roots[0] if len(roots) == 1 else None
 
 
-def _find_planet(root, context):
+def _find_planet_surface(root, context):
     if root is None:
         return None
 
@@ -161,8 +465,7 @@ def _find_planet(root, context):
         return next(iter(candidates.values()))
     if len(candidates) > 1:
         raise RuntimeError(
-            "Several meshes are marked planet_surface: "
-            + ", ".join(sorted(candidates))
+            "Several meshes are marked as planet_surface: " + ", ".join(sorted(candidates))
         )
     return None
 
@@ -170,289 +473,127 @@ def _find_planet(root, context):
 def _resolve_world_and_planet(context):
     root = _find_world_root(context)
     if root is None:
-        raise RuntimeError(
-            "SphereWorld Root not found. Use the original SphereWorld scene "
-            "and select an object inside the world hierarchy."
-        )
+        raise RuntimeError("SphereWorld Root was not found. Return to the original SphereWorld scene.")
 
-    planet = _find_planet(root, context)
+    planet = _find_planet_surface(root, context)
     if planet is None:
-        raise RuntimeError(
-            f"Root '{root.name}' has no connected planet mesh. "
-            f"Expected object from '{PLANET_NAME_KEY}'."
-        )
+        raise RuntimeError(f"SphereWorld Root '{root.name}' has no resolvable planet mesh.")
     if planet.name not in context.view_layer.objects:
-        raise RuntimeError(
-            f"Planet '{planet.name}' is not in the active View Layer. "
-            "Switch to the original editable SphereWorld scene."
-        )
+        raise RuntimeError(f"Planet mesh '{planet.name}' is not available in the active View Layer.")
     if planet.library is not None or planet.data.library is not None:
-        raise RuntimeError(
-            f"Planet '{planet.name}' is linked and cannot be used as an editable source."
-        )
+        raise RuntimeError(f"Planet mesh '{planet.name}' is linked and cannot be evaluated as an editable source.")
     return root, planet
 
 
-# ---------------------------------------------------------------------------
-# Geometry extraction and processing
-# ---------------------------------------------------------------------------
-
-def _get_region_attribute(mesh):
-    attribute = mesh.attributes.get(REGION_ATTRIBUTE)
-    if attribute is None:
-        raise RuntimeError(
-            f"Evaluated planet has no {REGION_ATTRIBUTE} attribute. "
-            "Assign at least one face to a Water Region first."
-        )
-    if attribute.domain != "FACE" or attribute.data_type != "INT":
-        raise RuntimeError(
-            f"{REGION_ATTRIBUTE} must be INT/FACE, found "
-            f"{attribute.data_type}/{attribute.domain}."
-        )
-    if len(attribute.data) != len(mesh.polygons):
-        raise RuntimeError(
-            f"Region attribute has {len(attribute.data)} values for "
-            f"{len(mesh.polygons)} evaluated polygons. Face mapping is unsafe."
-        )
-    return attribute
+# -----------------------------------------------------------------------------
+# Evaluated region extraction
+# -----------------------------------------------------------------------------
 
 
-def _extract_region_mesh(context, root, planet, normal_offset):
+def _read_region_mesh(context, root, planet):
     depsgraph = context.evaluated_depsgraph_get()
-    evaluated_object = planet.evaluated_get(depsgraph)
-    evaluated_mesh = None
-    try:
-        evaluated_mesh = evaluated_object.to_mesh(
-            preserve_all_data_layers=True,
-            depsgraph=depsgraph,
-        )
-        if evaluated_mesh is None or not evaluated_mesh.polygons:
-            raise RuntimeError("Evaluated planet mesh is empty.")
+    evaluated_obj = planet.evaluated_get(depsgraph)
+    evaluated_mesh = evaluated_obj.to_mesh(preserve_all_data_layers=True, depsgraph=depsgraph)
+    if evaluated_mesh is None:
+        raise RuntimeError("Could not obtain the evaluated Planet Surface mesh.")
 
-        region_attribute = _get_region_attribute(evaluated_mesh)
-        face_region_ids = [int(item.value) for item in region_attribute.data]
-        region_counts = Counter(value for value in face_region_ids if value > 0)
-        if not region_counts:
+    try:
+        region_attr = evaluated_mesh.attributes.get(REGION_ATTRIBUTE)
+        if region_attr is None:
             raise RuntimeError(
-                "No evaluated faces have Region ID > 0. Paint one or more regions first."
+                f"Evaluated Planet Surface has no '{REGION_ATTRIBUTE}' attribute. "
+                "Check that the region attribute survives the modifier stack."
+            )
+        if region_attr.domain != "FACE" or region_attr.data_type != "INT":
+            raise RuntimeError(
+                f"'{REGION_ATTRIBUTE}' must be INT/FACE, found {region_attr.data_type}/{region_attr.domain}."
+            )
+        if len(region_attr.data) != len(evaluated_mesh.polygons):
+            raise RuntimeError(
+                f"'{REGION_ATTRIBUTE}' has {len(region_attr.data)} values for "
+                f"{len(evaluated_mesh.polygons)} evaluated polygons. Refusing to guess face correspondence."
             )
 
-        root_inverse = root.matrix_world.inverted_safe()
-        planet_to_root = root_inverse @ evaluated_object.matrix_world
-        normal_matrix = planet_to_root.to_3x3().inverted_safe().transposed()
+        evaluated_mesh.calc_loop_triangles()
+        to_root = root.matrix_world.inverted_safe() @ evaluated_obj.matrix_world
+        positions = []
+        for vertex in evaluated_mesh.vertices:
+            point = to_root @ vertex.co
+            positions.append((float(point.x), float(point.y), float(point.z)))
 
-        source_vertex_to_output = {}
-        output_vertices = []
-        output_faces = []
-        output_face_region_ids = []
-
-        for polygon in evaluated_mesh.polygons:
-            region_id = face_region_ids[polygon.index]
+        region_triangles = defaultdict(list)
+        region_face_counts = defaultdict(int)
+        seen_faces = set()
+        region_values = [int(item.value) for item in region_attr.data]
+        for loop_triangle in evaluated_mesh.loop_triangles:
+            polygon_index = int(loop_triangle.polygon_index)
+            region_id = region_values[polygon_index]
             if region_id <= 0:
                 continue
+            triangle = tuple(int(index) for index in loop_triangle.vertices)
+            if len(set(triangle)) != 3:
+                continue
+            region_triangles[region_id].append(triangle)
+            if polygon_index not in seen_faces:
+                seen_faces.add(polygon_index)
+                region_face_counts[region_id] += 1
 
-            output_face = []
-            for source_index in polygon.vertices:
-                output_index = source_vertex_to_output.get(source_index)
-                if output_index is None:
-                    source_vertex = evaluated_mesh.vertices[source_index]
-                    position = planet_to_root @ source_vertex.co
-                    normal = normal_matrix @ source_vertex.normal
-                    if normal.length_squared > 1.0e-12:
-                        position += normal.normalized() * normal_offset
-                    output_index = len(output_vertices)
-                    source_vertex_to_output[source_index] = output_index
-                    output_vertices.append(position)
-                output_face.append(output_index)
-
-            if len(output_face) >= 3:
-                output_faces.append(output_face)
-                output_face_region_ids.append(region_id)
-
-        if not output_faces:
-            raise RuntimeError("No valid polygon faces were extracted from the marked regions.")
-
-        return output_vertices, output_faces, output_face_region_ids, region_counts, (
-            len(evaluated_mesh.vertices), len(evaluated_mesh.polygons)
-        )
+        return positions, dict(region_triangles), dict(region_face_counts)
     finally:
-        if evaluated_mesh is not None:
-            evaluated_object.to_mesh_clear()
+        evaluated_obj.to_mesh_clear()
 
 
-def _relax_mesh(mesh, subdivision_cuts, smooth_iterations, smooth_factor):
-    if subdivision_cuts <= 0 and smooth_iterations <= 0:
-        return
-
-    bm = bmesh.new()
-    try:
-        bm.from_mesh(mesh)
-        if not bm.faces:
-            return
-
-        if subdivision_cuts > 0:
-            bmesh.ops.subdivide_edges(
-                bm,
-                edges=list(bm.edges),
-                cuts=subdivision_cuts,
-                use_grid_fill=True,
-            )
-
-        for _ in range(smooth_iterations):
-            boundary_vertices = set()
-            for edge in bm.edges:
-                if len(edge.link_faces) == 1:
-                    boundary_vertices.update(edge.verts)
-
-            interior = [vertex for vertex in bm.verts if vertex not in boundary_vertices]
-            if not interior:
-                break
-
-            bmesh.ops.smooth_vert(
-                bm,
-                verts=interior,
-                factor=smooth_factor,
-                use_axis_x=True,
-                use_axis_y=True,
-                use_axis_z=True,
-            )
-
-        bm.normal_update()
-        bm.to_mesh(mesh)
-        mesh.update()
-    finally:
-        bm.free()
+# -----------------------------------------------------------------------------
+# Output helpers
+# -----------------------------------------------------------------------------
 
 
-def _ensure_water_material():
-    material = bpy.data.materials.get(MATERIAL_NAME)
-    if material is None:
-        material = bpy.data.materials.new(MATERIAL_NAME)
-
-    material.diffuse_color = (0.035, 0.24, 0.34, 0.78)
-    material.use_nodes = True
-    nodes = material.node_tree.nodes if material.node_tree else None
-    if nodes is not None:
-        principled = nodes.get("Principled BSDF")
-        if principled is not None:
-            base_color = principled.inputs.get("Base Color")
-            if base_color is not None:
-                base_color.default_value = (0.025, 0.19, 0.28, 1.0)
-            alpha = principled.inputs.get("Alpha")
-            if alpha is not None:
-                alpha.default_value = 0.78
-            roughness = principled.inputs.get("Roughness")
-            if roughness is not None:
-                roughness.default_value = 0.22
-    return material
-
-
-def _get_output_collection(root, scene):
+def _ensure_output_collection(context, root):
     collection = bpy.data.collections.get(GENERATED_COLLECTION_NAME)
     if collection is None:
         collection = bpy.data.collections.new(GENERATED_COLLECTION_NAME)
 
-    root_collections = list(getattr(root, "users_collection", ()))
-    owner = root_collections[0] if root_collections else scene.collection
-    if collection.name not in owner.children:
-        owner.children.link(collection)
+    parent_collection = next(iter(getattr(root, "users_collection", ())), None)
+    if parent_collection is None:
+        parent_collection = context.scene.collection
+    if collection.name not in parent_collection.children:
+        try:
+            parent_collection.children.link(collection)
+        except RuntimeError:
+            pass
     return collection
 
 
-def _replace_previous_output(collection):
-    for obj in list(collection.objects):
-        if bool(obj.get(GENERATED_FLAG, False)):
-            bpy.data.objects.remove(obj, do_unlink=True)
+def _remove_previous_output(root):
+    for obj in list(bpy.data.objects):
+        if not bool(obj.get(GENERATED_FLAG, False)):
+            continue
+        if str(obj.get(GENERATED_ROOT_KEY, "")) != root.name_full:
+            continue
+        mesh = obj.data if obj.type == "MESH" else None
+        bpy.data.objects.remove(obj, do_unlink=True)
+        if mesh is not None and mesh.users == 0:
+            bpy.data.meshes.remove(mesh)
 
 
-def _build_generated_object(
-    root,
-    collection,
-    vertices,
-    faces,
-    face_region_ids,
-    subdivision_cuts,
-    smooth_iterations,
-    smooth_factor,
-):
-    mesh = bpy.data.meshes.new("SW_Generated_Water_Surface_Mesh")
-    mesh.from_pydata(vertices, [], faces)
-    mesh.update()
-
-    region_attribute = mesh.attributes.new(
-        name=REGION_ATTRIBUTE,
-        type="INT",
-        domain="FACE",
-    )
-    for index, region_id in enumerate(face_region_ids):
-        region_attribute.data[index].value = int(region_id)
-
-    _relax_mesh(mesh, subdivision_cuts, smooth_iterations, smooth_factor)
-
-    # Subdivision changes face count. Rebuild the output attribute by nearest
-    # source face is intentionally NOT attempted here. The original region IDs
-    # are kept only when no subdivision changes the face topology.
-    if subdivision_cuts > 0 and mesh.attributes.get(REGION_ATTRIBUTE) is not None:
-        mesh.attributes.remove(mesh.attributes.get(REGION_ATTRIBUTE))
-
-    obj = bpy.data.objects.new(GENERATED_OBJECT_NAME, mesh)
-    collection.objects.link(obj)
-    obj.parent = root
-    obj.matrix_parent_inverse = Matrix.Identity(4)
-    obj.matrix_basis = Matrix.Identity(4)
-    obj[GENERATED_FLAG] = True
-    obj["sww_water_source_planet"] = str(root.get(PLANET_NAME_KEY, ""))
-    obj["sww_water_region_ids"] = json.dumps(sorted(set(face_region_ids)))
-    obj["sww_water_generator_version"] = "0.1.1"
-
-    material = _ensure_water_material()
-    mesh.materials.append(material)
-    for polygon in mesh.polygons:
-        polygon.use_smooth = True
-
-    return obj
+def _ensure_water_material():
+    material = bpy.data.materials.get(GENERATED_MATERIAL_NAME)
+    if material is None:
+        material = bpy.data.materials.new(GENERATED_MATERIAL_NAME)
+    material.diffuse_color = (0.025, 0.24, 0.34, 1.0)
+    material.use_nodes = True
+    principled = material.node_tree.nodes.get("Principled BSDF") if material.node_tree else None
+    if principled is not None:
+        if principled.inputs.get("Base Color") is not None:
+            principled.inputs["Base Color"].default_value = (0.025, 0.24, 0.34, 1.0)
+        if principled.inputs.get("Roughness") is not None:
+            principled.inputs["Roughness"].default_value = 0.18
+        if principled.inputs.get("Metallic") is not None:
+            principled.inputs["Metallic"].default_value = 0.0
+    return material
 
 
-def _write_report(root, planet, obj, source_stats, region_counts, settings):
-    source_vertices, source_polygons = source_stats
-    lines = [
-        "SPHEREWORLD WATER SURFACE GENERATION",
-        "=" * 44,
-        f"World root: {root.name}",
-        f"Planet mesh: {planet.name}",
-        f"Generated object: {obj.name}",
-        "",
-        "SOURCE EVALUATED MESH",
-        f"Vertices: {source_vertices}",
-        f"Polygons: {source_polygons}",
-        "",
-        "EXTRACTED WATER REGIONS",
-        f"Region IDs: {', '.join(str(key) for key in sorted(region_counts))}",
-        f"Total extracted faces before processing: {sum(region_counts.values())}",
-    ]
-    for region_id in sorted(region_counts):
-        lines.append(f"  Region {region_id}: {region_counts[region_id]} faces")
-
-    lines.extend([
-        "",
-        "GENERATION SETTINGS",
-        f"Normal offset: {settings['offset']:.4f}",
-        f"Subdivision cuts: {settings['subdivision']}",
-        f"Relax iterations: {settings['iterations']}",
-        f"Relax factor: {settings['factor']:.3f}",
-        "",
-        "OUTPUT",
-        f"Vertices: {len(obj.data.vertices)}",
-        f"Polygons: {len(obj.data.polygons)}",
-        "",
-        "LIMITATIONS",
-        "- This is an extracted and optionally relaxed surface patch, not a closed water volume.",
-        "- It follows the source planet's broad shape; it does not calculate a physical water level.",
-        "- Region boundaries remain pinned during relaxation.",
-        "- Disconnected marked areas remain disconnected components in the same mesh object.",
-        "- No collision or underwater containment data is generated in this prototype.",
-    ])
-    report = "\n".join(lines)
+def _write_report(report):
     text_block = bpy.data.texts.get(REPORT_TEXT_NAME)
     if text_block is None:
         text_block = bpy.data.texts.new(REPORT_TEXT_NAME)
@@ -462,96 +603,245 @@ def _write_report(root, planet, obj, source_stats, region_counts, settings):
     print("\n" + report + "\n")
 
 
-# ---------------------------------------------------------------------------
-# Operator and UI
-# ---------------------------------------------------------------------------
+def _create_output(context, root, output_vertices, output_faces, face_region_ids, face_component_ids):
+    collection = _ensure_output_collection(context, root)
+    mesh = bpy.data.meshes.new(GENERATED_OBJECT_NAME + "Mesh")
+    mesh.from_pydata(output_vertices, [], output_faces)
+    mesh.update(calc_edges=True)
 
-class SWWSG_OT_GenerateSurface(bpy.types.Operator):
-    bl_idname = "swwsg.generate_surface"
+    if len(mesh.polygons) != len(face_region_ids):
+        bpy.data.meshes.remove(mesh)
+        raise RuntimeError(
+            f"Internal output mismatch: {len(mesh.polygons)} faces but {len(face_region_ids)} region IDs."
+        )
+
+    region_attr = mesh.attributes.new(name=REGION_ATTRIBUTE, type="INT", domain="FACE")
+    component_attr = mesh.attributes.new(name="SW_WaterComponentID", type="INT", domain="FACE")
+    for index, region_id in enumerate(face_region_ids):
+        region_attr.data[index].value = int(region_id)
+        component_attr.data[index].value = int(face_component_ids[index])
+
+    _remove_previous_output(root)
+    obj = bpy.data.objects.new(GENERATED_OBJECT_NAME, mesh)
+    collection.objects.link(obj)
+    obj.parent = root
+    obj.matrix_parent_inverse.identity()
+    obj.matrix_basis.identity()
+    obj[GENERATED_FLAG] = True
+    obj[GENERATED_ROOT_KEY] = root.name_full
+    obj["sww_water_surface_schema"] = 2
+    obj["sww_water_surface_source"] = str(root.get(PLANET_NAME_KEY, ""))
+
+    mesh.materials.append(_ensure_water_material())
+    for polygon in mesh.polygons:
+        polygon.material_index = 0
+    obj.display_type = "TEXTURED"
+    return obj
+
+
+# -----------------------------------------------------------------------------
+# Generator operator
+# -----------------------------------------------------------------------------
+
+
+class SWWG_OT_GenerateSurface(bpy.types.Operator):
+    bl_idname = "swwg.generate_surface"
     bl_label = "Generate Water Surface"
-    bl_description = "Extract all marked Water Regions into one generated surface mesh"
+    bl_description = "Reconstruct all painted water regions as one smoothed surface mesh"
     bl_options = {"REGISTER", "UNDO"}
 
-    normal_offset: bpy.props.FloatProperty(
-        name="Normal Offset",
-        description="Small offset from the planet surface to avoid z-fighting (SphereWorld units)",
-        default=0.25,
-        min=0.0,
-        max=20.0,
-        precision=3,
-    )
-    subdivision_cuts: bpy.props.IntProperty(
-        name="Subdivision Cuts",
-        description="Subdivide extracted region faces before relaxation; 0 disables subdivision",
+    subdivision_levels: IntProperty(
+        name="Subdivision Levels",
+        description="Uniformly subdivide the footprint before reconstruction; each level creates four times as many triangles",
         default=1,
         min=0,
         max=2,
     )
-    smooth_iterations: bpy.props.IntProperty(
-        name="Relax Iterations",
-        description="Smooth only interior vertices; region boundary vertices remain fixed",
-        default=3,
+    smoothing_iterations: IntProperty(
+        name="Flattening Iterations",
+        description="Iterations of fixed-boundary harmonic relaxation; more iterations flatten deeper interior relief",
+        default=160,
         min=0,
-        max=20,
+        max=1000,
     )
-    smooth_factor: bpy.props.FloatProperty(
-        name="Relax Factor",
-        default=0.35,
-        min=0.0,
-        max=1.0,
+    smoothing_strength: FloatProperty(
+        name="Relaxation Strength",
+        description="Per-iteration movement toward the neighbor average; values below 1 are stable for this explicit solver",
+        default=0.65,
+        min=0.05,
+        max=0.95,
         precision=2,
+    )
+    normal_offset: FloatProperty(
+        name="Surface Offset",
+        description="Offset the reconstructed surface along its final vertex normals, in SphereWorld units",
+        default=0.25,
+        min=-100.0,
+        max=100.0,
+        precision=3,
+    )
+    max_generated_faces: IntProperty(
+        name="Maximum Generated Faces",
+        description="Safety limit for the combined output mesh",
+        default=MAX_GENERATED_FACES,
+        min=1000,
+        max=5000000,
     )
 
     @classmethod
     def poll(cls, context):
-        return context.mode == "OBJECT" and context.scene is not None
+        return context.mode == "OBJECT" and _find_world_root(context) is not None
 
     def execute(self, context):
         try:
+            if context.mode != "OBJECT":
+                raise RuntimeError("Switch to Object Mode before generating water.")
             root, planet = _resolve_world_and_planet(context)
-            vertices, faces, face_region_ids, region_counts, source_stats = _extract_region_mesh(
-                context, root, planet, self.normal_offset
-            )
+            positions, region_triangles, source_face_counts = _read_region_mesh(context, root, planet)
+            if not region_triangles:
+                raise RuntimeError(f"No faces with {REGION_ATTRIBUTE} > 0 were found on evaluated Planet Surface.")
 
-            collection = _get_output_collection(root, context.scene)
-            # Build the replacement first. Do not delete the previous generated
-            # mesh until extraction and object construction have succeeded.
-            new_obj = _build_generated_object(
-                root,
-                collection,
-                vertices,
-                faces,
-                face_region_ids,
-                self.subdivision_cuts,
-                self.smooth_iterations,
-                self.smooth_factor,
-            )
-
-            old_objects = [
-                obj for obj in collection.objects
-                if obj != new_obj and bool(obj.get(GENERATED_FLAG, False))
+            output_vertices = []
+            output_faces = []
+            face_region_ids = []
+            face_component_ids = []
+            report = [
+                "SPHEREWORLD WATER SURFACE GENERATION REPORT",
+                f"World root: {root.name}",
+                f"Planet mesh: {planet.name}",
+                "Algorithm: shared-edge subdivision + fixed-shoreline harmonic surface reconstruction",
+                f"Subdivision levels: {self.subdivision_levels}",
+                f"Flattening iterations: {self.smoothing_iterations}",
+                f"Relaxation strength: {self.smoothing_strength:.2f}",
+                f"Normal offset: {self.normal_offset:.4f}",
+                f"Evaluated source vertices: {len(positions)}",
+                "",
+                "REGION / COMPONENT RESULTS",
             ]
-            for old_obj in old_objects:
-                bpy.data.objects.remove(old_obj, do_unlink=True)
 
-            _write_report(
-                root,
-                planet,
-                new_obj,
-                source_stats,
-                region_counts,
-                {
-                    "offset": self.normal_offset,
-                    "subdivision": self.subdivision_cuts,
-                    "iterations": self.smooth_iterations,
-                    "factor": self.smooth_factor,
-                },
-            )
+            component_serial = 0
+            total_source_triangles = 0
+            total_output_faces = 0
+            processed = 0
+            skipped = 0
 
+            for region_id in sorted(region_triangles):
+                triangles = region_triangles[region_id]
+                total_source_triangles += len(triangles)
+                components = _build_face_components(triangles)
+                region_processed = 0
+                region_skipped = 0
+                region_output_faces = 0
+
+                for local_index, face_indices in enumerate(components, start=1):
+                    component_serial += 1
+                    vertex_offset = len(output_vertices)
+                    face_offset = len(output_faces)
+                    region_offset = len(face_region_ids)
+                    component_offset = len(face_component_ids)
+                    try:
+                        comp_vertices, comp_faces, _source_pinned, _boundary_edges, _nonmanifold_edges, _branched = _extract_component(
+                            positions, triangles, face_indices
+                        )
+                        result = _reconstruct_component(
+                            comp_vertices,
+                            comp_faces,
+                            self.subdivision_levels,
+                            self.smoothing_iterations,
+                            self.smoothing_strength,
+                            self.normal_offset,
+                        )
+                        (
+                            rebuilt_vertices,
+                            rebuilt_faces,
+                            source_triangle_count,
+                            source_boundary_edges,
+                            source_nonmanifold_edges,
+                            branched_vertices,
+                            rebuilt_boundary_edges,
+                            rebuilt_nonmanifold_edges,
+                            mean_displacement,
+                            max_displacement,
+                        ) = result
+
+                        anticipated_total = total_output_faces + len(rebuilt_faces)
+                        if anticipated_total > self.max_generated_faces:
+                            raise RuntimeError(
+                                f"face limit exceeded ({anticipated_total} > {self.max_generated_faces}); "
+                                "reduce Subdivision Levels"
+                            )
+
+                        output_vertices.extend(rebuilt_vertices)
+                        output_faces.extend(tuple(vertex_offset + index for index in face) for face in rebuilt_faces)
+                        count = len(rebuilt_faces)
+                        face_region_ids.extend([region_id] * count)
+                        face_component_ids.extend([component_serial] * count)
+
+                        warning_parts = []
+                        if source_nonmanifold_edges:
+                            warning_parts.append(f"source non-manifold edges={source_nonmanifold_edges} (pinned)")
+                        if branched_vertices:
+                            warning_parts.append(f"branched boundary vertices={branched_vertices} (pinned, not skipped)")
+                        if rebuilt_nonmanifold_edges:
+                            warning_parts.append(f"refined non-manifold edges={rebuilt_nonmanifold_edges}")
+                        warning = "; ".join(warning_parts) if warning_parts else "boundary graph valid"
+
+                        report.append(
+                            f"  Component {local_index}: OK, source triangles={source_triangle_count}, "
+                            f"source boundary edges={source_boundary_edges}, branched vertices={branched_vertices}, "
+                            f"source non-manifold edges={source_nonmanifold_edges}, output faces={count}, "
+                            f"output boundary edges={rebuilt_boundary_edges}, "
+                            f"mean reconstruction displacement={mean_displacement:.5f}, "
+                            f"max={max_displacement:.5f}; {warning}"
+                        )
+                        total_output_faces += count
+                        region_output_faces += count
+                        processed += 1
+                        region_processed += 1
+                    except Exception as component_error:
+                        skipped += 1
+                        region_skipped += 1
+                        report.append(
+                            f"  Component {local_index}: SKIPPED, {type(component_error).__name__}: {component_error}"
+                        )
+                        del output_faces[face_offset:]
+                        del output_vertices[vertex_offset:]
+                        del face_region_ids[region_offset:]
+                        del face_component_ids[component_offset:]
+
+                report.append(
+                    f"Region {region_id}: source faces={source_face_counts.get(region_id, 0)}, "
+                    f"source triangles={len(triangles)}, components={len(components)}, "
+                    f"generated faces={region_output_faces}, processed={region_processed}, skipped={region_skipped}"
+                )
+
+            report.extend((
+                "",
+                "TOTALS",
+                f"Source region triangles: {total_source_triangles}",
+                f"Processed components: {processed}",
+                f"Skipped components: {skipped}",
+                f"Generated vertices: {len(output_vertices)}",
+                f"Generated polygons: {len(output_faces)}",
+                "",
+                "Notes:",
+                "- All region IDs greater than zero are processed.",
+                "- Disconnected islands are combined into one output object.",
+                "- Branching boundary vertices are pinned instead of rejected.",
+                "- Interior vertices converge toward a harmonic/minimal-surface solution bounded by the shoreline.",
+                "- No QuadriFlow operator is used.",
+                "- The output is an open surface, not a closed water volume or collision mesh.",
+            ))
+            _write_report("\n".join(report))
+
+            if not output_faces:
+                raise RuntimeError("No valid water components were generated. See " + REPORT_TEXT_NAME + ".")
+
+            output = _create_output(context, root, output_vertices, output_faces, face_region_ids, face_component_ids)
             for selected in list(context.selected_objects):
                 selected.select_set(False)
-            new_obj.select_set(True)
-            context.view_layer.objects.active = new_obj
+            output.select_set(True)
+            context.view_layer.objects.active = output
 
         except Exception as exc:
             self.report({"ERROR"}, f"Water surface generation failed: {type(exc).__name__}: {exc}")
@@ -559,35 +849,47 @@ class SWWSG_OT_GenerateSurface(bpy.types.Operator):
 
         self.report(
             {"INFO"},
-            f"Generated '{new_obj.name}' from {sum(region_counts.values())} marked faces "
-            f"across {len(region_counts)} region(s).",
+            f"Generated {len(output.data.polygons)} polygons in {processed} component(s); "
+            f"skipped {skipped}. See {REPORT_TEXT_NAME}.",
         )
         return {"FINISHED"}
 
 
-class SWWSG_OT_DeleteGenerated(bpy.types.Operator):
-    bl_idname = "swwsg.delete_generated"
+class SWWG_OT_DeleteGenerated(bpy.types.Operator):
+    bl_idname = "swwg.delete_generated"
     bl_label = "Delete Generated Water"
-    bl_description = "Delete generated water surface objects without touching the painted regions"
+    bl_description = "Delete generated water surfaces belonging to the resolved SphereWorld Root"
     bl_options = {"REGISTER", "UNDO"}
 
     @classmethod
     def poll(cls, context):
-        return context.mode == "OBJECT"
+        return _find_world_root(context) is not None
 
     def execute(self, context):
-        removed = 0
-        for obj in list(bpy.data.objects):
-            if bool(obj.get(GENERATED_FLAG, False)):
-                bpy.data.objects.remove(obj, do_unlink=True)
-                removed += 1
-        self.report({"INFO"}, f"Deleted {removed} generated water object(s). Region data was preserved.")
+        try:
+            root = _find_world_root(context)
+            if root is None:
+                raise RuntimeError("SphereWorld Root not found.")
+            before = len([
+                obj for obj in bpy.data.objects
+                if bool(obj.get(GENERATED_FLAG, False)) and str(obj.get(GENERATED_ROOT_KEY, "")) == root.name_full
+            ])
+            _remove_previous_output(root)
+        except Exception as exc:
+            self.report({"ERROR"}, f"Delete failed: {type(exc).__name__}: {exc}")
+            return {"CANCELLED"}
+        self.report({"INFO"}, f"Deleted {before} generated water object(s).")
         return {"FINISHED"}
 
 
-class SWWSG_PT_GeneratorPanel(bpy.types.Panel):
+# -----------------------------------------------------------------------------
+# UI
+# -----------------------------------------------------------------------------
+
+
+class SWWG_PT_WaterSurfaceGenerator(bpy.types.Panel):
     bl_label = "Water Surface Generator"
-    bl_idname = "SWWSG_PT_generator_panel"
+    bl_idname = "SWWG_PT_water_surface_generator"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
     bl_category = "SW Water"
@@ -595,76 +897,50 @@ class SWWSG_PT_GeneratorPanel(bpy.types.Panel):
     def draw(self, context):
         layout = self.layout
         root = _find_world_root(context)
-
-        box = layout.box()
         if root is None:
-            box.label(text="SphereWorld Root not resolved", icon="ERROR")
-            box.label(text="Use the original SphereWorld scene.")
+            layout.label(text="SphereWorld Root not resolved", icon="ERROR")
+            layout.label(text="Use the original SphereWorld scene.")
             return
-
-        box.label(text=f"World: {root.name}", icon="WORLD")
+        layout.label(text=f"World: {root.name}", icon="WORLD")
         try:
-            planet = _find_planet(root, context)
+            planet = _find_planet_surface(root, context)
         except Exception as exc:
             planet = None
-            box.label(text=str(exc), icon="ERROR")
-
+            layout.label(text=str(exc), icon="ERROR")
         if planet is None:
-            box.label(text="Planet surface is not connected", icon="ERROR")
+            layout.label(text="Planet Surface not found", icon="ERROR")
             return
+        layout.label(text=f"Planet: {planet.name}", icon="OUTLINER_OB_MESH")
 
-        box.label(text=f"Planet: {planet.name}", icon="OUTLINER_OB_MESH")
-        box.label(text="Reads every face with SW_WaterRegionID > 0.")
+        box = layout.box()
+        box.label(text="Generation", icon="MOD_SMOOTH")
+        box.label(text="All faces with SW_WaterRegionID > 0 are processed.")
+        box.label(text="The region boundary is fixed; its interior is reconstructed.")
+        box.operator("swwg.generate_surface", text="Generate Water Surface", icon="MOD_BUILD")
+        box.operator("swwg.delete_generated", text="Delete Generated Water", icon="TRASH")
 
-        generate = layout.box()
-        generate.label(text="Generate one mesh from all marked regions")
-        generate.operator(
-            "swwsg.generate_surface",
-            text="Generate Water Surface",
-            icon="MOD_FLUID",
-        )
-        generate.label(text="Use F9 after clicking to adjust offset / relaxation.")
-
-        cleanup = layout.box()
-        cleanup.operator(
-            "swwsg.delete_generated",
-            text="Delete Generated Water",
-            icon="TRASH",
-        )
-        cleanup.label(text=f"Report: {REPORT_TEXT_NAME}")
+        note = layout.box()
+        note.label(text="Algorithm", icon="INFO")
+        note.label(text="Subdivision + fixed-shoreline harmonic reconstruction")
+        note.label(text="Branched boundaries are pinned, not rejected.")
+        note.label(text=f"Report: {REPORT_TEXT_NAME}")
 
 
 CLASSES = (
-    SWWSG_OT_GenerateSurface,
-    SWWSG_OT_DeleteGenerated,
-    SWWSG_PT_GeneratorPanel,
+    SWWG_OT_GenerateSurface,
+    SWWG_OT_DeleteGenerated,
+    SWWG_PT_WaterSurfaceGenerator,
 )
 
 
 def register():
-    registered = []
-    try:
-        for cls in CLASSES:
-            bpy.utils.register_class(cls)
-            registered.append(cls)
-    except Exception:
-        for cls in reversed(registered):
-            try:
-                bpy.utils.unregister_class(cls)
-            except Exception:
-                pass
-        raise
-    print(f"[SphereWorld Water Surface Generator] Registered {bl_info['version']}.")
+    for cls in CLASSES:
+        bpy.utils.register_class(cls)
 
 
 def unregister():
     for cls in reversed(CLASSES):
-        registered_cls = getattr(bpy.types, cls.__name__, None)
-        if registered_cls is not None:
-            try:
-                bpy.utils.unregister_class(registered_cls)
-            except Exception as exc:
-                print(f"[SphereWorld Water Surface Generator] Could not unregister {cls.__name__}: {exc}")
+        bpy.utils.unregister_class(cls)
 
 
 if __name__ == "__main__":

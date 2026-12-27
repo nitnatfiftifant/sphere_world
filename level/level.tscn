@@ -506,7 +506,6 @@ mouse_filter = 2
 
 [node name="Player" parent="." unique_id=1652843523 node_paths=PackedStringArray("planet") instance=ExtResource("1_7lnir")]
 transform = Transform3D(0.78149307, -0.25082448, -0.57127553, 0, 0.9156319, -0.4020178, 0.62391394, 0.31417412, 0.71555996, 349.19675, 481.629, -416.1373)
-jump_velocity = 10.0
 planet = NodePath("..")
 align_speed = 30.0
 
