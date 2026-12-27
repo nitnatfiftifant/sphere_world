@@ -1,11 +1,33 @@
-# Удаление коллизий у кустов SphereWorld
+# SphereWorld — Stage 6: Screen-Space Mesh LOD
 
-1. Скопируйте папку `environment` из архива в проект, объединив её с существующей.
-2. В Godot запустите `environment/editor/remove_bush_collision_profiles.gd` через **File → Run**.
-3. В Output проверьте сообщение `Bush collision removal completed` и проверку `Bush01-Bush08`.
-4. Затем запустите `environment/editor/create_collision_preview.gd`, чтобы пересоздать тестовую сцену с обновлённой SpeciesLibrary.
-5. Откройте `environment/tests/environment_collision_preview.tscn` и запустите F6.
+Этап добавляет автоматические LOD-индексные буферы в уже запечённые региональные `ArrayMesh`.
 
-Скрипт меняет только `environment/data/species_library.tres`: для `Bush01`–`Bush08` устанавливает `CollisionProfile.NONE` и очищает `collision_parts`. Перед изменением создаётся резервная копия `species_library_before_bush_collision_removal.tres`. Если такая копия уже существует, скрипт отказывается её перезаписывать.
+## Что меняется
 
-Профили `Tree01`–`Tree36`, PlacementDatabase, SpatialIndex, рендерные ресурсы и `level/level.tscn` не изменяются.
+- Каждый регион по-прежнему остаётся одним `MeshInstance3D` с одной поверхностью и общим материалом.
+- В эту поверхность добавляются менее детальные index buffers, которые Godot выбирает автоматически по экранному размеру.
+- Выбор учитывает FOV и разрешение viewport. Поэтому смена FOV у камеры подзорной трубы также влияет на выбор LOD.
+- Вершины, UV, UV2, цвета, текстурный массив и базовая геометрия не перестраиваются вручную. LOD меняет только индексный буфер, используемый для отрисовки.
+- Placement Database, Species Library, Spatial Index, collision profiles и `level.tscn` не изменяются.
+
+LOD создаются средствами `ImporterMesh.generate_lods()` на базе meshoptimizer внутри Godot.
+
+## Порядок установки и запуска
+
+1. Скопировать `environment/editor/generate_region_mesh_lods.gd` в одноимённую папку проекта.
+2. Сначала завершить Stage 5: перестроить `spatial_index.tres`, затем запустить `bake_region_meshes.gd` и `create_renderer_preview.gd`. Если Stage 5 уже выполнен, повторять его не нужно.
+3. В Godot открыть `environment/editor/generate_region_mesh_lods.gd` и выполнить **File -> Run**.
+4. Проверить Output и `environment/data/region_mesh_lod_report.txt`.
+5. Открыть `environment/tests/environment_renderer_preview.tscn` и проверить растительность на обычном FOV и с FOV подзорной трубы.
+
+## Важные детали
+
+- Если после генерации Stage 5 снова запустить `bake_region_meshes.gd`, LOD-буферы будут перезаписаны базовыми мешами. После новой запечки нужно повторно запустить этот скрипт.
+- Скрипт идемпотентен: регионы, в которых LOD уже присутствуют, повторно не обрабатываются.
+- Если LOD не создаются для какого-то региона, этот регион остаётся с исходным мешем; остальные не затрагиваются.
+- Откат не требует резервной копии: достаточно повторно выполнить `environment/editor/bake_region_meshes.gd`, затем открыть renderer preview.
+- Это базовый геометрический LOD для всей поверхности региона. Он ещё не создаёт impostor/billboard лесных кластеров и не реализует отдельные дальние emissive-представления. Эти задачи остаются отдельным этапом.
+
+## Что прислать после запуска
+
+Достаточно содержимого `region_mesh_lod_report.txt` и подтверждения, что в renderer preview нет пропавших/искажённых деревьев на обычном FOV и при приближении подзорной трубы.

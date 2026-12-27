@@ -2,6 +2,9 @@
 extends EditorScript
 
 ## Builds a deterministic adaptive 3D kd-tree over the migrated placement data.
+## A leaf is accepted only when BOTH its placement count and spatial extent are
+## within budget. This keeps render regions spatially compact instead of merely
+## limiting the number of placements in each region.
 ## This only creates environment/data/spatial_index.tres and its report. It does
 ## not edit level.tscn, Generated, or the original placement database.
 
@@ -9,7 +12,8 @@ const DATABASE_PATH := "res://environment/data/placement_database.tres"
 const OUTPUT_PATH := "res://environment/data/spatial_index.tres"
 const REPORT_PATH := "res://environment/data/spatial_partition_report.txt"
 const MAX_REGION_PLACEMENTS := 80
-const MAX_TREE_DEPTH := 24
+const MAX_REGION_POINT_DIAGONAL := 160.0
+const MAX_TREE_DEPTH := 32
 
 
 func _run() -> void:
@@ -52,12 +56,14 @@ func _run() -> void:
 	spatial_index.placement_region_ids.resize(placement_count)
 
 	var occupancy_values: Array[int] = []
-	var diagonal_values: Array[float] = []
+	var mesh_diagonal_values: Array[float] = []
+	var point_diagonal_values: Array[float] = []
 	var report_lines := PackedStringArray()
 	report_lines.append("SphereWorld adaptive spatial partition")
 	report_lines.append("Source database: %s" % DATABASE_PATH)
 	report_lines.append("Placements: %d" % placement_count)
 	report_lines.append("Target maximum placements per region: %d" % MAX_REGION_PLACEMENTS)
+	report_lines.append("Target maximum placement-origin bounds diagonal: %.1f m" % MAX_REGION_POINT_DIAGONAL)
 	report_lines.append("")
 
 	for region_index in leaf_indices.size():
@@ -75,14 +81,17 @@ func _run() -> void:
 		for placement_index in region_placements:
 			unique_species[int(database.species_ids[placement_index])] = true
 
-		var diagonal := region.bounds.size.length()
+		var mesh_diagonal := region.bounds.size.length()
+		var point_diagonal := _calculate_point_bounds(points, _to_int_array(region_placements)).size.length()
 		occupancy_values.append(region_placements.size())
-		diagonal_values.append(diagonal)
-		report_lines.append("Region %03d | placements=%d | species=%d | bounds_diagonal=%.1f m | bounds_size=(%.1f, %.1f, %.1f)" % [
+		mesh_diagonal_values.append(mesh_diagonal)
+		point_diagonal_values.append(point_diagonal)
+		report_lines.append("Region %03d | placements=%d | species=%d | origin_diagonal=%.1f m | mesh_bounds_diagonal=%.1f m | mesh_bounds_size=(%.1f, %.1f, %.1f)" % [
 			region_index,
 			region_placements.size(),
 			unique_species.size(),
-			diagonal,
+			point_diagonal,
+			mesh_diagonal,
 			region.bounds.size.x,
 			region.bounds.size.y,
 			region.bounds.size.z,
@@ -119,25 +128,27 @@ func _run() -> void:
 		return
 
 	occupancy_values.sort()
-	diagonal_values.sort()
+	mesh_diagonal_values.sort()
+	point_diagonal_values.sort()
 	var occupancy_total := 0
 	for value in occupancy_values:
 		occupancy_total += value
 	var average_occupancy := float(occupancy_total) / float(maxi(occupancy_values.size(), 1))
 	var median_index := int(occupancy_values.size() / 2)
-	var median_diagonal_index := int(diagonal_values.size() / 2)
-	var p90_diagonal_index := mini(int(floor(float(diagonal_values.size() - 1) * 0.9)), diagonal_values.size() - 1)
-	var median_occupancy := occupancy_values[median_index]
-	var median_diagonal := diagonal_values[median_diagonal_index]
-	var p90_diagonal := diagonal_values[p90_diagonal_index]
-	var max_diagonal := diagonal_values[diagonal_values.size() - 1]
+	var p90_index := mini(int(floor(float(mesh_diagonal_values.size() - 1) * 0.9)), mesh_diagonal_values.size() - 1)
+	var median_mesh_diagonal := mesh_diagonal_values[median_index]
+	var p90_mesh_diagonal := mesh_diagonal_values[p90_index]
+	var max_mesh_diagonal := mesh_diagonal_values[mesh_diagonal_values.size() - 1]
+	var median_point_diagonal := point_diagonal_values[median_index]
+	var max_point_diagonal := point_diagonal_values[point_diagonal_values.size() - 1]
 
 	report_lines.append("")
 	report_lines.append("Summary:")
 	report_lines.append("Regions: %d" % reloaded.regions.size())
-	report_lines.append("Occupancy min/median/max: %d / %d / %d" % [occupancy_values[0], median_occupancy, occupancy_values[occupancy_values.size() - 1]])
+	report_lines.append("Occupancy min/median/max: %d / %d / %d" % [occupancy_values[0], occupancy_values[median_index], occupancy_values[occupancy_values.size() - 1]])
 	report_lines.append("Occupancy average: %.2f" % average_occupancy)
-	report_lines.append("Bounds diagonal median / p90 / max: %.1f / %.1f / %.1f m" % [median_diagonal, p90_diagonal, max_diagonal])
+	report_lines.append("Placement-origin bounds diagonal median/max: %.1f / %.1f m" % [median_point_diagonal, max_point_diagonal])
+	report_lines.append("Full mesh bounds diagonal median / p90 / max: %.1f / %.1f / %.1f m" % [median_mesh_diagonal, p90_mesh_diagonal, max_mesh_diagonal])
 	report_lines.append("Validation: passed after save/reload")
 
 	var report_file := FileAccess.open(REPORT_PATH, FileAccess.WRITE)
@@ -148,8 +159,9 @@ func _run() -> void:
 		report_file.close()
 
 	print("[SW Environment] Spatial partition completed.")
-	print("[SW Environment] Placements: %d | Regions: %d | Occupancy median: %d | average: %.1f." % [placement_count, reloaded.regions.size(), median_occupancy, average_occupancy])
-	print("[SW Environment] Bounds diagonal median/p90/max: %.1f / %.1f / %.1f m." % [median_diagonal, p90_diagonal, max_diagonal])
+	print("[SW Environment] Placements: %d | Regions: %d | Occupancy median: %d | average: %.1f." % [placement_count, reloaded.regions.size(), occupancy_values[median_index], average_occupancy])
+	print("[SW Environment] Origin bounds diagonal median/max: %.1f / %.1f m." % [median_point_diagonal, max_point_diagonal])
+	print("[SW Environment] Full mesh bounds diagonal median/p90/max: %.1f / %.1f / %.1f m." % [median_mesh_diagonal, p90_mesh_diagonal, max_mesh_diagonal])
 	print("[SW Environment] Saved: %s" % OUTPUT_PATH)
 	print("[SW Environment] Region assignment verified after save/reload.")
 
@@ -157,7 +169,10 @@ func _run() -> void:
 func _split_region(indices: Array[int], points: PackedVector3Array, stable_ids: PackedInt64Array, output: Array[PackedInt32Array], depth: int) -> void:
 	if indices.is_empty():
 		return
-	if indices.size() <= MAX_REGION_PLACEMENTS or depth >= MAX_TREE_DEPTH:
+	var point_bounds := _calculate_point_bounds(points, indices)
+	var within_count_budget := indices.size() <= MAX_REGION_PLACEMENTS
+	var within_extent_budget := point_bounds.size.length() <= MAX_REGION_POINT_DIAGONAL
+	if (within_count_budget and within_extent_budget) or depth >= MAX_TREE_DEPTH or indices.size() <= 1:
 		var packed := PackedInt32Array()
 		packed.resize(indices.size())
 		for item_index in indices.size():
@@ -165,7 +180,6 @@ func _split_region(indices: Array[int], points: PackedVector3Array, stable_ids: 
 		output.append(packed)
 		return
 
-	var point_bounds := _calculate_point_bounds(points, indices)
 	var axis := 0
 	if point_bounds.size.y > point_bounds.size.x:
 		axis = 1
@@ -213,6 +227,13 @@ func _calculate_point_bounds(points: PackedVector3Array, indices: Array[int]) ->
 	var result := AABB(points[indices[0]], Vector3.ZERO)
 	for item_index in range(1, indices.size()):
 		result = result.expand(points[indices[item_index]])
+	return result
+
+
+func _to_int_array(values: PackedInt32Array) -> Array[int]:
+	var result: Array[int] = []
+	for value in values:
+		result.append(value)
 	return result
 
 

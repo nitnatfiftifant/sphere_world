@@ -545,7 +545,7 @@ _surfaces = [{
 blend_shape_mode = 0
 shadow_mesh = SubResource("ArrayMesh_77vm5")
 
-[node name="Level" type="Node3D" unique_id=54224321]
+[node name="Level2" type="Node3D" unique_id=54224321]
 script = ExtResource("1_yme8s")
 
 [node name="WorldEnvironment" type="WorldEnvironment" parent="." unique_id=418878175]
@@ -560,7 +560,6 @@ visible = false
 follow_viewport_enabled = true
 
 [node name="PaniniScreen" type="ColorRect" parent="PaniniPostProcess" unique_id=2128559373]
-visible = false
 material = SubResource("ShaderMaterial_eq1eu")
 anchors_preset = 15
 anchor_right = 1.0
@@ -574,7 +573,6 @@ layer = 2
 visible = false
 
 [node name="UnderwaterScreen" type="ColorRect" parent="UnderwaterLayer" unique_id=176648316 node_paths=PackedStringArray("planet")]
-visible = false
 material = SubResource("ShaderMaterial_underwater")
 anchors_preset = 15
 anchor_right = 1.0
@@ -857,7 +855,7 @@ cast_shadow = 0
 multimesh = SubResource("MultiMesh_yy0t1")
 metadata/scatter_mesh_name = "Tree36"
 
-[node name="DatabaseRenderer" type="Node3D" parent="Level/Bioms/MeshesTrees" unique_id=563125573]
+[node name="DatabaseRenderer" type="Node3D" parent="Level/Bioms/MeshesTrees" unique_id=640010086]
 script = ExtResource("62_nxcxq")
 placement_database = ExtResource("63_sbyaq")
 spatial_index = ExtResource("64_2wsa1")
