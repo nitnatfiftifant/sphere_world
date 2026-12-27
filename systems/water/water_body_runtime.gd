@@ -20,6 +20,7 @@ var _inside_bodies: Dictionary = {}
 var _initialized: bool = false
 
 const SURFACE_MATERIAL_NAME := "sw_water_surface"
+const WATER_AREA_COLLISION_LAYER: int = 1 << 19
 
 
 func _ready() -> void:
@@ -110,10 +111,10 @@ func _build_filled_area(
 ) -> bool:
 	water_area = Area3D.new()
 	water_area.name = "WaterArea"
-	water_area.collision_layer = 0
+	water_area.collision_layer = WATER_AREA_COLLISION_LAYER
 	water_area.collision_mask = collision_mask
 	water_area.monitoring = true
-	water_area.monitorable = false
+	water_area.monitorable = true
 	water_area.add_to_group("water_areas")
 	mesh_instance.add_child(water_area)
 

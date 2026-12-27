@@ -3,6 +3,7 @@ class_name CharacterController
 
 const SurfaceSys := preload("res://systems/surface_system.gd")
 const FootstepsCtrl := preload("res://player/footsteps_controller.gd")
+const WATER_AREA_COLLISION_LAYER: int = 1 << 19
 
 @export var walk_speed: float = 5.0
 @export var sprint_speed: float = 8.0
@@ -24,6 +25,10 @@ var current_surface: int = SurfaceSys.SurfaceType.GRASS
 # True while this CharacterBody3D overlaps at least one registered WaterBody.
 # Water movement effects remain disabled; this is detection state only.
 var is_in_water: bool = false
+# True only when the camera point is inside a registered WaterArea.
+var is_camera_underwater: bool = false
+
+var _camera_water_query: PhysicsPointQueryParameters3D
 
 var _pitch_deg: float = 0.0
 var _has_focus: bool = true
@@ -47,6 +52,11 @@ func _ready() -> void:
 		surface_system = get_tree().current_scene.get_node_or_null("SurfaceSystem")
 	if footsteps == null:
 		footsteps = get_node_or_null("FootstepsController")
+
+	_camera_water_query = PhysicsPointQueryParameters3D.new()
+	_camera_water_query.collision_mask = WATER_AREA_COLLISION_LAYER
+	_camera_water_query.collide_with_areas = true
+	_camera_water_query.collide_with_bodies = false
 
 	_align_to_up(_get_up(), 1.0)
 	_prev_pos = global_position
@@ -145,6 +155,7 @@ func _physics_process(delta: float) -> void:
 	var foot_pos := global_position - up * foot_offset
 	_update_surface_state(foot_pos, up)
 	_update_water_state()
+	_update_camera_water_state()
 
 	# Water buoyancy, drag, swimming and radial submersion are intentionally
 	# disabled. The player always uses normal planetary gravity and jumping.
@@ -240,3 +251,28 @@ func _update_surface_state(foot_pos: Vector3, up: Vector3) -> void:
 			if detected_surface == SurfaceSys.SurfaceType.WATER
 			else detected_surface
 		)
+
+func _update_camera_water_state() -> void:
+	if _camera_water_query == null:
+		return
+
+	# The camera is positioned at the CharacterBody origin plus this local offset.
+	# Query the physics space directly instead of adding another Area3D sensor.
+	_camera_water_query.position = global_position + global_transform.basis * camera_offset
+	var hits := get_world_3d().direct_space_state.intersect_point(_camera_water_query, 32)
+	var detected_underwater := false
+
+	for hit in hits:
+		var collider := hit.get("collider") as Area3D
+		if collider != null and collider.is_in_group("water_areas"):
+			detected_underwater = true
+			break
+
+	if detected_underwater == is_camera_underwater:
+		return
+
+	is_camera_underwater = detected_underwater
+	if is_camera_underwater:
+		print("[Player] Camera entered water.")
+	else:
+		print("[Player] Camera exited water.")
