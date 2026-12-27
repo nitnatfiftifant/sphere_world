@@ -1,43 +1,35 @@
-# SphereWorld Environment Objects — Stage 4.2
+# SphereWorld Environment Objects — Stage 4.4
 
-Исправление масштаба коллизий в Stage 4.1.
+## Что исправлено
 
-## Почему масштаб не совпадал
+Предыдущий менеджер уже читал фактический масштаб экземпляров из placement database, но сами профили стволов были заданы вручную как `radius = 0.18 m`, `height = 4 m`. У моделей деревьев эти размеры не соответствуют геометрии ствола.
 
-В текущей `species_library.tres` деревья используют `TRUNK_CAPSULE`, но миграция Stage 1 установила для их `SWEnvironmentCollisionPart.inherits_instance_scale = false`. При этом видимые экземпляры MultiMesh хранят масштаб около 3x. В результате физическая капсула оставалась 4 м высотой и радиусом 0.18 м, тогда как модель визуально масштабировалась примерно втрое.
+Новый EditorScript пересобирает профили для всех species с `TRUNK_CAPSULE` по центральным вершинам `shadow_mesh` каждой модели. У текущих 36 деревьев центральная группа отделена от широких геометрических карточек кроны. Поэтому радиус и высота вычисляются индивидуально, а не назначаются одним значением всем моделям.
 
-Кусты имели обратную проблему: их BoxShape масштабировались правильно, но затем Stage 4.1 уменьшал их до `max_shape_extent = 8m`. Это искажало пропорции коллизии относительно модели.
+Радиус получает небольшой запас 3%. Полная высота капсулы увеличивается на два радиуса, чтобы она сохраняла полное сечение на обоих концах ствола. Положение центра капсулы берётся из фактического диапазона Y центральных вершин. Масштаб экземпляра остаётся включённым и затем применяется Runtime Collision Manager.
 
 ## Установка
 
-Скопируй папку `environment` из архива в проект с объединением папок. Не заменяй `environment/data`.
+1. Объединить `environment` из архива с папкой `environment` проекта. `environment/data` из архива отсутствует, поэтому пользовательские данные не заменяются.
+2. В Godot открыть любой проектный файл/сцену и запустить `environment/editor/rebuild_tree_collision_profiles.gd` через **File → Run**.
+3. Проверить Output: должен быть список обновлённых `Tree01`…`Tree36` с индивидуальными радиусами и высотами. Скрипт создаёт резервную копию `environment/data/species_library_before_tree_collision_rebuild.tres` перед первой записью.
+4. Если скрипт сообщает об ошибках анализа, он не сохраняет библиотеку. В таком случае прислать Output, не запускать preview.
+5. Генератор preview принудительно перечитывает `species_library.tres` и назначает свежую библиотеку в `placement_database` в памяти, не сохраняя и не меняя базу размещений.
+6. После успешного пересчёта запустить `environment/editor/create_collision_preview.gd` через **File → Run**.
+7. Открыть `environment/tests/environment_collision_preview.tscn`, запустить F6 и включить **Debug → Visible Collision Shapes**.
 
-### 1. Исправить данные видов (один раз)
+## Что изменяется
 
-Открой `environment/editor/fix_collision_instance_scale.gd` и нажми **File → Run**.
+- `environment/data/species_library.tres` — индивидуальные профили капсул деревьев.
+- Создаётся backup исходной species library.
+- Пересоздаётся отдельная `environment/tests/environment_collision_preview.tscn`.
 
-Скрипт изменяет только `environment/data/species_library.tres`: для частей профиля `TRUNK_CAPSULE` включает `inherits_instance_scale`. Это исправляет сохранённые ресурсы видов, а не только поведение менеджера во время запуска. Определения кустов не изменяются.
+## Что не изменяется
 
-Ожидаемая строка:
+- `level/level.tscn`.
+- `environment/data/placement_database.tres`.
+- `environment/data/spatial_index.tres`.
+- `environment/data/region_mesh_library.res` и данные рендера.
+- Исходные меши и текстуры.
 
-`[SW Environment] Collision instance-scale repair completed.`
-
-### 2. Пересоздать preview
-
-Открой `environment/editor/create_collision_preview.gd` и снова нажми **File → Run**. Затем открой `environment/tests/environment_collision_preview.tscn` и запусти F6.
-
-## Что изменено в менеджере
-
-- Масштаб placement basis извлекается длиной каждой оси basis и применяется к Shape3D, а не к StaticBody3D.
-- Деревянные капсулы наследуют визуальный масштаб через обновлённые данные species library.
-- Убрано автоматическое уменьшение больших кустов.
-- Защитный предел увеличен до 64 м. Формы больше этого размера отклоняются, но не деформируются молча.
-- В логе активации печатается instance scale для проверки.
-
-## Проверка
-
-Включи **Debug → Visible Collision Shapes**. Деревья должны иметь капсулу с втрое большими размерами относительно старой версии. Капсула намеренно описывает ствол, а не кроны/ветви. Кустовые BoxShape должны больше не ужиматься до 8 м.
-
-`level/level.tscn`, `placement_database.tres`, `spatial_index.tres` и ресурсы Stage 3 не меняются.
-
-Runtime-проверка должна быть выполнена в Godot; пакет сам по себе её не заменяет.
+Это исправление профилей, основанное на геометрии ресурсов. Оно ещё требует проверки в Godot runtime; архив не содержит утверждения, что физическое поведение уже проверено.

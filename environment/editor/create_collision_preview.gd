@@ -8,6 +8,7 @@ const SOURCE_PREVIEW := "res://environment/tests/environment_renderer_preview.ts
 const OUTPUT_PREVIEW := "res://environment/tests/environment_collision_preview.tscn"
 const COLLISION_SCRIPT := "res://environment/runtime/sw_environment_collision_manager.gd"
 const DATABASE_PATH := "res://environment/data/placement_database.tres"
+const SPECIES_LIBRARY_PATH := "res://environment/data/species_library.tres"
 const SPATIAL_INDEX_PATH := "res://environment/data/spatial_index.tres"
 
 
@@ -16,12 +17,20 @@ func _run() -> void:
 	if source_scene == null:
 		push_error("[SW Environment Collision] Renderer preview is missing. Create and test environment_renderer_preview.tscn first.")
 		return
-	var database := ResourceLoader.load(DATABASE_PATH) as SWEnvironmentPlacementDatabase
+	var database := ResourceLoader.load(
+		DATABASE_PATH, "", ResourceLoader.CACHE_MODE_REPLACE
+	) as SWEnvironmentPlacementDatabase
+	var species_library := ResourceLoader.load(
+		SPECIES_LIBRARY_PATH, "", ResourceLoader.CACHE_MODE_REPLACE
+	) as SWEnvironmentSpeciesLibrary
 	var spatial_index := ResourceLoader.load(SPATIAL_INDEX_PATH) as SWEnvironmentSpatialIndex
 	var collision_script := ResourceLoader.load(COLLISION_SCRIPT) as Script
-	if database == null or spatial_index == null or collision_script == null:
+	if database == null or species_library == null or spatial_index == null or collision_script == null:
 		push_error("[SW Environment Collision] Required database, spatial index or manager script is missing.")
 		return
+	# Force the collision manager to use the just-rebuilt species definitions,
+	# even when the editor still has an older species resource cached.
+	database.species_library = species_library
 	var errors := database.validate()
 	for message in spatial_index.validate(database):
 		errors.append(message)
@@ -60,8 +69,8 @@ func _run() -> void:
 	manager.set("activation_radius", 20.0)
 	manager.set("deactivation_radius", 25.0)
 	manager.set("update_interval", 0.0)
-	manager.set("max_shape_extent", 8.0)
-	manager.set("clamp_oversized_shapes", true)
+	manager.set("max_shape_extent", 64.0)
+	manager.set("clamp_oversized_shapes", false)
 	manager.set("log_activated_colliders", true)
 	meshes_trees.add_child(manager)
 	manager.owner = root
@@ -85,6 +94,7 @@ func _run() -> void:
 		return
 	EditorInterface.get_resource_filesystem().scan()
 	print("[SW Environment Collision] Preview created: %s" % OUTPUT_PREVIEW)
+	print("[SW Environment Collision] Shape extent limit: 64.0 m | proportional clamping: disabled.")
 	print("[SW Environment Collision] Legacy player-only collision pool disabled in preview copy.")
 	print("[SW Environment Collision] level/level.tscn and renderer preview were not modified.")
 	print("[SW Environment Collision] Open the collision preview and press F6.")

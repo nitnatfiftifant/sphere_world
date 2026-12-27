@@ -185,13 +185,13 @@ collision_parts = Array[ExtResource("2_3y5vd")]([SubResource("Resource_lmps2")])
 interaction_tags = PackedStringArray()
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_0yfgi"]
-radius = 0.18
-height = 4.0
+radius = 0.412
+height = 10.924001
 
 [sub_resource type="Resource" id="Resource_0p8kt"]
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_0yfgi")
-local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
+local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 5.05, 0)
 
 [sub_resource type="Resource" id="Resource_2iebd"]
 script = ExtResource("1_itydi")
@@ -203,13 +203,13 @@ collision_parts = Array[ExtResource("2_3y5vd")]([SubResource("Resource_0p8kt")])
 interaction_tags = PackedStringArray()
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_qg7oy"]
-radius = 0.18
-height = 4.0
+radius = 0.8886854
+height = 10.3479395
 
 [sub_resource type="Resource" id="Resource_bc4d3"]
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_qg7oy")
-local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
+local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 4.2852845, 0)
 
 [sub_resource type="Resource" id="Resource_2pf3r"]
 script = ExtResource("1_itydi")
@@ -221,13 +221,13 @@ collision_parts = Array[ExtResource("2_3y5vd")]([SubResource("Resource_bc4d3")])
 interaction_tags = PackedStringArray()
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_seicg"]
-radius = 0.18
-height = 4.0
+radius = 0.412
+height = 10.924001
 
 [sub_resource type="Resource" id="Resource_eghwo"]
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_seicg")
-local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
+local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 5.05, 0)
 
 [sub_resource type="Resource" id="Resource_h0kdj"]
 script = ExtResource("1_itydi")
@@ -239,13 +239,13 @@ collision_parts = Array[ExtResource("2_3y5vd")]([SubResource("Resource_eghwo")])
 interaction_tags = PackedStringArray()
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_224tr"]
-radius = 0.18
-height = 4.0
+radius = 0.412
+height = 10.924001
 
 [sub_resource type="Resource" id="Resource_0a24g"]
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_224tr")
-local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
+local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 5.05, 0)
 
 [sub_resource type="Resource" id="Resource_ov5ec"]
 script = ExtResource("1_itydi")
@@ -257,13 +257,13 @@ collision_parts = Array[ExtResource("2_3y5vd")]([SubResource("Resource_0a24g")])
 interaction_tags = PackedStringArray()
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_h47of"]
-radius = 0.18
-height = 4.0
+radius = 0.63613397
+height = 11.372269
 
 [sub_resource type="Resource" id="Resource_wvamj"]
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_h47of")
-local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
+local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 5.05, 0)
 
 [sub_resource type="Resource" id="Resource_tcty2"]
 script = ExtResource("1_itydi")
@@ -275,13 +275,13 @@ collision_parts = Array[ExtResource("2_3y5vd")]([SubResource("Resource_wvamj")])
 interaction_tags = PackedStringArray()
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_jp734"]
-radius = 0.18
-height = 4.0
+radius = 0.5969477
+height = 11.293896
 
 [sub_resource type="Resource" id="Resource_t2nyl"]
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_jp734")
-local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
+local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 5.05, 0)
 
 [sub_resource type="Resource" id="Resource_1lpb2"]
 script = ExtResource("1_itydi")
@@ -293,13 +293,13 @@ collision_parts = Array[ExtResource("2_3y5vd")]([SubResource("Resource_t2nyl")])
 interaction_tags = PackedStringArray()
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_vdwe1"]
-radius = 0.18
-height = 4.0
+radius = 0.412
+height = 10.924001
 
 [sub_resource type="Resource" id="Resource_atre6"]
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_vdwe1")
-local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
+local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 5.05, 0)
 
 [sub_resource type="Resource" id="Resource_e7cf4"]
 script = ExtResource("1_itydi")
@@ -311,13 +311,13 @@ collision_parts = Array[ExtResource("2_3y5vd")]([SubResource("Resource_atre6")])
 interaction_tags = PackedStringArray()
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_y1k0h"]
-radius = 0.18
-height = 4.0
+radius = 0.49953434
+height = 11.099069
 
 [sub_resource type="Resource" id="Resource_1msb6"]
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_y1k0h")
-local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
+local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 5.05, 0)
 
 [sub_resource type="Resource" id="Resource_5phfa"]
 script = ExtResource("1_itydi")
@@ -329,13 +329,13 @@ collision_parts = Array[ExtResource("2_3y5vd")]([SubResource("Resource_1msb6")])
 interaction_tags = PackedStringArray()
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_55ayc"]
-radius = 0.18
-height = 4.0
+radius = 0.5768
+height = 11.2536
 
 [sub_resource type="Resource" id="Resource_oqdsy"]
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_55ayc")
-local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
+local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 5.05, 0)
 
 [sub_resource type="Resource" id="Resource_crj58"]
 script = ExtResource("1_itydi")
@@ -347,13 +347,13 @@ collision_parts = Array[ExtResource("2_3y5vd")]([SubResource("Resource_oqdsy")])
 interaction_tags = PackedStringArray()
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_hxc86"]
-radius = 0.18
-height = 4.0
+radius = 0.412
+height = 8.924001
 
 [sub_resource type="Resource" id="Resource_vblec"]
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_hxc86")
-local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
+local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 4.05, 0)
 
 [sub_resource type="Resource" id="Resource_l36lk"]
 script = ExtResource("1_itydi")
@@ -365,13 +365,13 @@ collision_parts = Array[ExtResource("2_3y5vd")]([SubResource("Resource_vblec")])
 interaction_tags = PackedStringArray()
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_bf1h7"]
-radius = 0.18
-height = 4.0
+radius = 0.49440005
+height = 10.0888
 
 [sub_resource type="Resource" id="Resource_8edco"]
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_bf1h7")
-local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
+local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 4.55, 0)
 
 [sub_resource type="Resource" id="Resource_ogkv2"]
 script = ExtResource("1_itydi")
@@ -383,13 +383,13 @@ collision_parts = Array[ExtResource("2_3y5vd")]([SubResource("Resource_8edco")])
 interaction_tags = PackedStringArray()
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_fu2yt"]
-radius = 0.18
-height = 4.0
+radius = 0.49440005
+height = 10.0888
 
 [sub_resource type="Resource" id="Resource_g8a2o"]
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_fu2yt")
-local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
+local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 4.55, 0)
 
 [sub_resource type="Resource" id="Resource_4dpsb"]
 script = ExtResource("1_itydi")
@@ -401,13 +401,13 @@ collision_parts = Array[ExtResource("2_3y5vd")]([SubResource("Resource_g8a2o")])
 interaction_tags = PackedStringArray()
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_1k5o8"]
-radius = 0.18
-height = 4.0
+radius = 0.412
+height = 10.024001
 
 [sub_resource type="Resource" id="Resource_77y5w"]
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_1k5o8")
-local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
+local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 4.6000004, 0)
 
 [sub_resource type="Resource" id="Resource_h64ix"]
 script = ExtResource("1_itydi")
@@ -419,13 +419,13 @@ collision_parts = Array[ExtResource("2_3y5vd")]([SubResource("Resource_77y5w")])
 interaction_tags = PackedStringArray()
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_8poio"]
-radius = 0.18
-height = 4.0
+radius = 0.8157602
+height = 11.741521
 
 [sub_resource type="Resource" id="Resource_7xp60"]
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_8poio")
-local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
+local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 5.0550003, 0)
 
 [sub_resource type="Resource" id="Resource_a6y3j"]
 script = ExtResource("1_itydi")
@@ -437,13 +437,13 @@ collision_parts = Array[ExtResource("2_3y5vd")]([SubResource("Resource_7xp60")])
 interaction_tags = PackedStringArray()
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_7se5e"]
-radius = 0.18
-height = 4.0
+radius = 0.412
+height = 9.924001
 
 [sub_resource type="Resource" id="Resource_7a6u0"]
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_7se5e")
-local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
+local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 4.55, 0)
 
 [sub_resource type="Resource" id="Resource_82qu6"]
 script = ExtResource("1_itydi")
@@ -455,13 +455,13 @@ collision_parts = Array[ExtResource("2_3y5vd")]([SubResource("Resource_7a6u0")])
 interaction_tags = PackedStringArray()
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_3s141"]
-radius = 0.18
-height = 4.0
+radius = 0.61800003
+height = 9.536
 
 [sub_resource type="Resource" id="Resource_x8b0e"]
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_3s141")
-local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
+local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 4.15, 0)
 
 [sub_resource type="Resource" id="Resource_pt7gh"]
 script = ExtResource("1_itydi")
@@ -473,13 +473,13 @@ collision_parts = Array[ExtResource("2_3y5vd")]([SubResource("Resource_x8b0e")])
 interaction_tags = PackedStringArray()
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_wfstu"]
-radius = 0.18
-height = 4.0
+radius = 1.5079057
+height = 9.729581
 
 [sub_resource type="Resource" id="Resource_m57li"]
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_wfstu")
-local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
+local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.3568847, 0)
 
 [sub_resource type="Resource" id="Resource_4mfj0"]
 script = ExtResource("1_itydi")
@@ -491,13 +491,13 @@ collision_parts = Array[ExtResource("2_3y5vd")]([SubResource("Resource_m57li")])
 interaction_tags = PackedStringArray()
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_6cgwa"]
-radius = 0.18
-height = 4.0
+radius = 0.6016474
+height = 11.303295
 
 [sub_resource type="Resource" id="Resource_oteve"]
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_6cgwa")
-local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
+local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 5.05, 0)
 
 [sub_resource type="Resource" id="Resource_ju5ks"]
 script = ExtResource("1_itydi")
@@ -509,13 +509,13 @@ collision_parts = Array[ExtResource("2_3y5vd")]([SubResource("Resource_oteve")])
 interaction_tags = PackedStringArray()
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_gb323"]
-radius = 0.18
-height = 4.0
+radius = 0.7416001
+height = 9.486058
 
 [sub_resource type="Resource" id="Resource_0mvdy"]
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_gb323")
-local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
+local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 4.001429, 0)
 
 [sub_resource type="Resource" id="Resource_uoiak"]
 script = ExtResource("1_itydi")
@@ -527,13 +527,13 @@ collision_parts = Array[ExtResource("2_3y5vd")]([SubResource("Resource_0mvdy")])
 interaction_tags = PackedStringArray()
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_ht7cd"]
-radius = 0.18
-height = 4.0
+radius = 0.412
+height = 5.594175
 
 [sub_resource type="Resource" id="Resource_myi6p"]
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_ht7cd")
-local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
+local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.3850875, 0)
 
 [sub_resource type="Resource" id="Resource_q284h"]
 script = ExtResource("1_itydi")
@@ -545,13 +545,13 @@ collision_parts = Array[ExtResource("2_3y5vd")]([SubResource("Resource_myi6p")])
 interaction_tags = PackedStringArray()
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_fxm5d"]
-radius = 0.18
-height = 4.0
+radius = 0.53560007
+height = 7.471201
 
 [sub_resource type="Resource" id="Resource_hqlge"]
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_fxm5d")
-local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
+local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.2000003, 0)
 
 [sub_resource type="Resource" id="Resource_4hedt"]
 script = ExtResource("1_itydi")
@@ -563,13 +563,13 @@ collision_parts = Array[ExtResource("2_3y5vd")]([SubResource("Resource_hqlge")])
 interaction_tags = PackedStringArray()
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_a5yjm"]
-radius = 0.18
-height = 4.0
+radius = 0.7416001
+height = 8.2832
 
 [sub_resource type="Resource" id="Resource_gdg54"]
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_a5yjm")
-local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
+local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.4, 0)
 
 [sub_resource type="Resource" id="Resource_kkold"]
 script = ExtResource("1_itydi")
@@ -581,13 +581,13 @@ collision_parts = Array[ExtResource("2_3y5vd")]([SubResource("Resource_gdg54")])
 interaction_tags = PackedStringArray()
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_te3x5"]
-radius = 0.18
-height = 4.0
+radius = 0.9888001
+height = 9.5776005
 
 [sub_resource type="Resource" id="Resource_qj3h6"]
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_te3x5")
-local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
+local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.8000002, 0)
 
 [sub_resource type="Resource" id="Resource_hdfeu"]
 script = ExtResource("1_itydi")
@@ -599,13 +599,13 @@ collision_parts = Array[ExtResource("2_3y5vd")]([SubResource("Resource_qj3h6")])
 interaction_tags = PackedStringArray()
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_bfudm"]
-radius = 0.18
-height = 4.0
+radius = 0.9888001
+height = 9.5776005
 
 [sub_resource type="Resource" id="Resource_fale0"]
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_bfudm")
-local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
+local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.8000002, 0)
 
 [sub_resource type="Resource" id="Resource_enuon"]
 script = ExtResource("1_itydi")
@@ -617,13 +617,13 @@ collision_parts = Array[ExtResource("2_3y5vd")]([SubResource("Resource_fale0")])
 interaction_tags = PackedStringArray()
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_jg6ba"]
-radius = 0.18
-height = 4.0
+radius = 0.90247107
+height = 10.073514
 
 [sub_resource type="Resource" id="Resource_1wkb5"]
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_jg6ba")
-local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
+local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 4.134286, 0)
 
 [sub_resource type="Resource" id="Resource_sv7pk"]
 script = ExtResource("1_itydi")
@@ -635,13 +635,13 @@ collision_parts = Array[ExtResource("2_3y5vd")]([SubResource("Resource_1wkb5")])
 interaction_tags = PackedStringArray()
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_nqamh"]
-radius = 0.18
-height = 4.0
+radius = 1.0398316
+height = 12.79939
 
 [sub_resource type="Resource" id="Resource_1rpg5"]
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_nqamh")
-local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
+local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 5.3598633, 0)
 
 [sub_resource type="Resource" id="Resource_xx5mu"]
 script = ExtResource("1_itydi")
@@ -653,13 +653,13 @@ collision_parts = Array[ExtResource("2_3y5vd")]([SubResource("Resource_1rpg5")])
 interaction_tags = PackedStringArray()
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_k1pk2"]
-radius = 0.18
-height = 4.0
+radius = 0.412
+height = 6.443726
 
 [sub_resource type="Resource" id="Resource_5wnsa"]
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_k1pk2")
-local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
+local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.809863, 0)
 
 [sub_resource type="Resource" id="Resource_umhoa"]
 script = ExtResource("1_itydi")
@@ -671,13 +671,13 @@ collision_parts = Array[ExtResource("2_3y5vd")]([SubResource("Resource_5wnsa")])
 interaction_tags = PackedStringArray()
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_nk1mu"]
-radius = 0.18
-height = 4.0
+radius = 0.412
+height = 7.624
 
 [sub_resource type="Resource" id="Resource_cfk47"]
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_nk1mu")
-local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
+local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.4, 0)
 
 [sub_resource type="Resource" id="Resource_fjogf"]
 script = ExtResource("1_itydi")
@@ -689,13 +689,13 @@ collision_parts = Array[ExtResource("2_3y5vd")]([SubResource("Resource_cfk47")])
 interaction_tags = PackedStringArray()
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_x82ar"]
-radius = 0.18
-height = 4.0
+radius = 0.5768
+height = 11.2536
 
 [sub_resource type="Resource" id="Resource_ryr2b"]
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_x82ar")
-local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
+local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 5.05, 0)
 
 [sub_resource type="Resource" id="Resource_achb8"]
 script = ExtResource("1_itydi")
@@ -707,13 +707,13 @@ collision_parts = Array[ExtResource("2_3y5vd")]([SubResource("Resource_ryr2b")])
 interaction_tags = PackedStringArray()
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_i2gh8"]
-radius = 0.18
-height = 4.0
+radius = 0.412
+height = 6.9240003
 
 [sub_resource type="Resource" id="Resource_or6pm"]
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_i2gh8")
-local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
+local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.0500002, 0)
 
 [sub_resource type="Resource" id="Resource_qg463"]
 script = ExtResource("1_itydi")
@@ -725,13 +725,13 @@ collision_parts = Array[ExtResource("2_3y5vd")]([SubResource("Resource_or6pm")])
 interaction_tags = PackedStringArray()
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_wxdvl"]
-radius = 0.18
-height = 4.0
+radius = 0.412
+height = 7.9240003
 
 [sub_resource type="Resource" id="Resource_5abck"]
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_wxdvl")
-local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
+local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.5500002, 0)
 
 [sub_resource type="Resource" id="Resource_7e8rr"]
 script = ExtResource("1_itydi")
@@ -743,13 +743,13 @@ collision_parts = Array[ExtResource("2_3y5vd")]([SubResource("Resource_5abck")])
 interaction_tags = PackedStringArray()
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_pshs8"]
-radius = 0.18
-height = 4.0
+radius = 0.412
+height = 7.9240003
 
 [sub_resource type="Resource" id="Resource_4mqci"]
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_pshs8")
-local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
+local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.5500002, 0)
 
 [sub_resource type="Resource" id="Resource_1p4xr"]
 script = ExtResource("1_itydi")
@@ -761,13 +761,13 @@ collision_parts = Array[ExtResource("2_3y5vd")]([SubResource("Resource_4mqci")])
 interaction_tags = PackedStringArray()
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_tapcy"]
-radius = 0.18
-height = 4.0
+radius = 0.412
+height = 10.924001
 
 [sub_resource type="Resource" id="Resource_frdc1"]
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_tapcy")
-local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
+local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 5.05, 0)
 
 [sub_resource type="Resource" id="Resource_wlup4"]
 script = ExtResource("1_itydi")
@@ -779,13 +779,13 @@ collision_parts = Array[ExtResource("2_3y5vd")]([SubResource("Resource_frdc1")])
 interaction_tags = PackedStringArray()
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_6620o"]
-radius = 0.18
-height = 4.0
+radius = 1.4832002
+height = 16.5664
 
 [sub_resource type="Resource" id="Resource_uxmma"]
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_6620o")
-local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
+local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 6.8, 0)
 
 [sub_resource type="Resource" id="Resource_0718c"]
 script = ExtResource("1_itydi")
@@ -797,13 +797,13 @@ collision_parts = Array[ExtResource("2_3y5vd")]([SubResource("Resource_uxmma")])
 interaction_tags = PackedStringArray()
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_k03xy"]
-radius = 0.18
-height = 4.0
+radius = 0.412
+height = 8.724001
 
 [sub_resource type="Resource" id="Resource_ytrij"]
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_k03xy")
-local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
+local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.9500003, 0)
 
 [sub_resource type="Resource" id="Resource_w4t3m"]
 script = ExtResource("1_itydi")
@@ -815,13 +815,13 @@ collision_parts = Array[ExtResource("2_3y5vd")]([SubResource("Resource_ytrij")])
 interaction_tags = PackedStringArray()
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_4afa2"]
-radius = 0.18
-height = 4.0
+radius = 0.412
+height = 8.824
 
 [sub_resource type="Resource" id="Resource_ykxnh"]
 script = ExtResource("2_3y5vd")
 shape = SubResource("CapsuleShape3D_4afa2")
-local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
+local_transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 4, 0)
 
 [sub_resource type="Resource" id="Resource_pjjay"]
 script = ExtResource("1_itydi")

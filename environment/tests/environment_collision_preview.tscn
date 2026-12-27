@@ -894,12 +894,10 @@ spatial_index = ExtResource("64_jnuvm")
 texture_array_data = ExtResource("65_7d4qw")
 region_mesh_library = ExtResource("66_44ux1")
 
-[node name="EnvironmentCollisionManager" type="Node3D" parent="Level/Bioms/MeshesTrees" unique_id=1277260189]
+[node name="EnvironmentCollisionManager" type="Node3D" parent="Level/Bioms/MeshesTrees" unique_id=682702568]
 script = ExtResource("67_vltt3")
 placement_database = ExtResource("63_yphgn")
 spatial_index = ExtResource("64_jnuvm")
-max_shape_extent = 8.0
-clamp_oversized_shapes = true
 
 [node name="SunPivot" type="Node3D" parent="Level/Bioms" unique_id=1749376922]
 script = ExtResource("68_qwv5g")
