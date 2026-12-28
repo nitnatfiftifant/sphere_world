@@ -94,7 +94,6 @@ func update_footsteps(
 	up: Vector3,
 	horiz_speed: float,
 	on_floor: bool,
-	in_water: bool,
 	is_sprinting: bool,
 	surface: int
 ) -> void:
@@ -104,7 +103,7 @@ func update_footsteps(
 		_dist_accum = 0.0
 	_was_on_floor = on_floor
 
-	if not on_floor and not in_water:
+	if not on_floor:
 		return
 
 	if horiz_speed < 0.4:

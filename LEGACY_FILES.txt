@@ -1,0 +1,20 @@
+The following active runtime behaviors were removed. The old runtime entry points
+are replaced with inert compatibility stubs in this package:
+
+systems/water/water_body_runtime.gd
+systems/water/water_body_runtime_collision.gd
+systems/water/water_body_runtime.tscn
+systems/water/water_controller.gd
+systems/water/water_controller.tscn
+
+The following underwater post-process assets are now unused and can be deleted
+later, once you are certain you do not want the effect:
+
+systems/water/materials/underwater_post_process_material.tres
+systems/water/shaders/underwater_post_process.gdshader
+systems/water/shaders/underwater_post_process.gdshader.uid
+
+The custom water surface shader and ShaderMaterial are deliberately preserved:
+
+systems/water/shaders/water_surface.gdshader
+systems/water/materials/water_surface_material.tres

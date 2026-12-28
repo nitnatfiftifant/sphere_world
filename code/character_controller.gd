@@ -2,7 +2,6 @@ extends GravityCharacter
 class_name CharacterController
 
 const SurfaceSys := preload("res://systems/surface_system.gd")
-const FootstepsCtrl := preload("res://player/footsteps_controller.gd")
 
 @export var walk_speed: float = 5.0
 @export var sprint_speed: float = 8.0
@@ -21,10 +20,6 @@ const FootstepsCtrl := preload("res://player/footsteps_controller.gd")
 @export var footsteps: Node3D
 
 var current_surface: int = SurfaceSys.SurfaceType.GRASS
-# The body is inside a WaterBody volume. Movement effects are owned by SWWaterController.
-var is_in_water: bool = false
-# Set by the child SWWaterController when the Camera3D probe enters/exits WaterArea.
-var is_camera_underwater: bool = false
 
 var _pitch_deg: float = 0.0
 var _has_focus: bool = true
@@ -145,10 +140,7 @@ func _physics_process(delta: float) -> void:
 
 	var foot_pos := global_position - up * foot_offset
 	_update_surface_state(foot_pos, up)
-	_update_water_state()
 
-	# Buoyancy, drag, swimming and radial submersion are intentionally disabled here.
-	# These will be implemented in the separate WaterController stage.
 	var vert_speed := up.dot(velocity)
 	vert_speed += -_get_gravity() * delta
 	if _jump_held and is_on_floor():
@@ -164,7 +156,7 @@ func _physics_process(delta: float) -> void:
 		var tangent_dir := (local_dir - up * local_dir.dot(up)).normalized()
 		var base_speed := sprint_speed if is_sprinting else walk_speed
 
-		# Water currently remains a neutral surface for movement speed.
+		# Water remains a neutral movement surface until swimming is implemented.
 		var surf_mult := 1.0
 		if current_surface != SurfaceSys.SurfaceType.WATER:
 			surf_mult = SurfaceSys.get_speed_multiplier(current_surface)
@@ -185,7 +177,6 @@ func _physics_process(delta: float) -> void:
 			up,
 			horiz_len,
 			is_on_floor(),
-			is_in_water,
 			is_sprinting,
 			current_surface
 		)
@@ -196,27 +187,7 @@ func _physics_process(delta: float) -> void:
 	_curr_quat = global_transform.basis.get_rotation_quaternion()
 
 
-func _update_water_state() -> void:
-	var was_in_water := is_in_water
-	var detected_in_water := false
-
-	for water_body in get_tree().get_nodes_in_group("water_bodies"):
-		if not water_body.has_method("is_body_inside_water"):
-			continue
-		if bool(water_body.call("is_body_inside_water", self)):
-			detected_in_water = true
-			break
-
-	is_in_water = detected_in_water
-	if is_in_water != was_in_water:
-		if is_in_water:
-			print("[Player] Entered water.")
-		else:
-			print("[Player] Exited water.")
-
-
 func _update_surface_state(foot_pos: Vector3, up: Vector3) -> void:
-	# Water is handled by WaterBody volumes, never by distance to the planet centre.
 	if surface_system == null:
 		current_surface = SurfaceSys.SurfaceType.GRASS
 		return
@@ -227,13 +198,8 @@ func _update_surface_state(foot_pos: Vector3, up: Vector3) -> void:
 	var hit := space_state.intersect_ray(query)
 
 	if not hit.is_empty():
-		var detected_surface: int = surface_system.detect_surface(
+		current_surface = surface_system.detect_surface(
 			foot_pos,
 			hit.collider,
 			int(hit.get("face_index", -1))
-		)
-		current_surface = (
-			SurfaceSys.SurfaceType.GRASS
-			if detected_surface == SurfaceSys.SurfaceType.WATER
-			else detected_surface
 		)

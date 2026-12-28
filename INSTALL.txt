@@ -1,0 +1,38 @@
+SphereWorld: manual water ShaderMaterial setup
+
+REPLACE THESE PROJECT FILES:
+  level/level.gd
+  player/player.tscn
+  code/character_controller.gd
+  player/footsteps_controller.gd
+
+DO NOT replace these existing shader assets; they remain the manual water material:
+  systems/water/shaders/water_surface.gdshader
+  systems/water/materials/water_surface_material.tres
+
+EDITOR ASSIGNMENT:
+  1. Open level.tscn.
+  2. Expand the imported instance named "SW Water Authoring".
+  3. Select its MeshInstance3D child (the actual mesh node).
+  4. In the Inspector, under GeometryInstance3D > Material Override,
+     assign res://systems/water/materials/water_surface_material.tres.
+  5. Save level.tscn.
+
+Use Material Override, not a per-surface override. One material will then shade
+all faces of the authored thick shell, including its inner and outer sides.
+The shader has cull_disabled and flips the interpolated normal toward the camera.
+No Blender material slot named SW_Water_Surface is required.
+
+BEHAVIOR AFTER THIS UPDATE:
+  - level.gd no longer replaces the authored water GLB at runtime.
+  - WaterController is no longer instanced under Player.
+  - CharacterController no longer searches WaterBody volumes or updates water state.
+  - Footstep logic no longer depends on a volume overlap flag.
+  - The water mesh is an ordinary authored model. The shader appears in the editor
+    as soon as the ShaderMaterial is assigned, and the same scene assignment is
+    used at runtime.
+  - No water collision Area3D, VHACD decomposition, surface/volume material
+    classification, swimming, or automatic underwater post-process is active.
+
+The legacy runtime scripts/resources are left in the project as unused files for
+now. They are no longer referenced by the active Level or Player scenes.

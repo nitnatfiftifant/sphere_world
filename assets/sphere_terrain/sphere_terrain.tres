@@ -103,7 +103,7 @@ void fragment() {
 render_priority = 0
 shader = SubResource("Shader_8bt7a")
 shader_parameter/surface_texture_array = ExtResource("2_surface_array")
-shader_parameter/world_texture_scale = 0.0050000002375
+shader_parameter/world_texture_scale = 0.210000009975
 shader_parameter/triplanar_sharpness = 4.0
 shader_parameter/surface_count = 64
 shader_parameter/planet_center = Vector3(0, 0, 0)
