@@ -1,0 +1,98 @@
+SphereWorld static audit report — 2026-12-28
+============================================
+
+Source: nitnatfiftifant/sphere_world, current main branch at audit time.
+No GitHub files were modified.
+
+WATER SHELL
+-----------
+The current WaterBody_Icosphere.glb contains two concentric vertex shells.
+Local radial bounds measured from the GLB position accessor:
+  inner radius: approximately 1170.4 units
+  outer radius: approximately 1670.4 units
+  shell thickness: approximately 500.0 units
+  mesh node center: approximately (-34.0, 1.0, 143.9)
+
+Current Player start position:
+  approximately (349.2, 481.6, -416.1)
+Distance from water mesh center: approximately 831.6 units.
+The player therefore starts about 338.8 units inside the dry cavity, not in the
+water shell. Swimming and underwater post-process should not activate at spawn.
+They activate when the player body/camera reaches the actual shell band.
+
+WATER POST-PROCESS ROOT CAUSE
+-----------------------------
+water_controller.gd was a compatibility stub with processing disabled.
+water_controller.tscn contained only an empty Node.
+level.gd did not instantiate a controller.
+Therefore there was no CanvasLayer, BackBufferCopy, or full-screen ColorRect
+using underwater_post_process_material.tres.
+The new scene adds these nodes. BackBufferCopy uses COPY_MODE_VIEWPORT (2), and
+the overlay CanvasLayer is layer 4, after the existing PSX layer 3.
+
+WATER SURFACE ROOT CAUSE
+------------------------
+The spatial shader rendered with depth_draw_always and ended with ALPHA = 1.0.
+The material's deep_color alpha is also 1.0, so deep regions are fully tinted.
+The replacement keeps the existing shader calculations and material parameters,
+uses depth_draw_never, and introduces a separate surface_opacity default of 0.42.
+The existing water_surface_material.tres is not modified.
+
+SCATTER MASK AUDIT
+------------------
+Current source GLB:
+  vertices: 60,462
+  triangles: 83,254
+  active scatter tag bits in the exported mask payload: tag 0 only
+  triangles with tag 0: 36,388
+  triangles with tag 1: 0
+  triangles with tag 2: 0
+
+Current Generated MultiMeshes:
+  total instances: 9,019
+  tree instances: 7,391
+  bush instances: 1,628
+
+All 7,391 tree instance origins were checked against the nearest source triangle.
+Results:
+  nearest triangle found: 7,391 / 7,391
+  on an allowed tag (0, 1, or 2): 7,391 / 7,391
+  outside allowed mask: 0
+  mean distance to nearest source triangle: about 0.000025 units
+  maximum distance: about 0.000187 units
+
+So the current saved tree placements do follow the exported scatter mask. However,
+MeshesTrees.allowed_scatter_tags is [0, 1, 2] and scatter_tags_by_mesh is empty.
+That means all 44 species inherit the same global rule. Since the current GLB
+payload has only tag 0 active, all tree species currently share the same tag-0
+area. There are no per-species scatter rules in the current scene configuration.
+
+The current placement_database.tres contains 10,091 placements while the current
+Generated MultiMeshes contain 9,019. The database is stale by 1,072 placements.
+The replacement tree collider manager deliberately reads the current MMI buffers
+instead of using that stale database.
+
+TREE COLLISION CONTEXT
+----------------------
+The old MeshesTrees collision pool has a 20 m activation radius and uses a
+single generic capsule size. The current player spawn has its nearest tree at
+approximately 144.6 m, so zero active tree colliders at spawn is expected.
+The replacement manager:
+  - reads current Generated MultiMesh transforms;
+  - uses the species library's collision_parts and instance scale;
+  - excludes CollisionProfile.NONE (including Bush01-Bush08);
+  - activates up to 64 nearest tree colliders within 28 m;
+  - reports nearest tree distance and active collider count.
+
+JUMP
+----
+The replacement keeps scene-serialized movement values intact. It adds jump
+buffering, coyote time, and longer floor snap for the current high sprint speed.
+No edits were made to level.tscn or player.tscn.
+
+VALIDATION LIMITS
+-----------------
+The GLB/scene/mask audits above were performed against the current repository
+assets. Godot 4.8 was not available in the execution environment, so the new
+GDScript and shader were not compiled or run inside the Godot editor/runtime.
+The package is a source-level implementation, not a claimed runtime test.

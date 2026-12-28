@@ -1,3 +1,23 @@
-[gd_scene format=3]
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://systems/water/water_controller.gd" id="1_script"]
+[ext_resource type="Material" path="res://systems/water/materials/underwater_post_process_material.tres" id="2_underwater_material"]
 
 [node name="WaterController" type="Node"]
+script = ExtResource("1_script")
+
+[node name="UnderwaterPostProcess" type="CanvasLayer" parent="."]
+layer = 4
+visible = false
+
+[node name="UnderwaterBackBufferCopy" type="BackBufferCopy" parent="UnderwaterPostProcess"]
+copy_mode = 2
+
+[node name="UnderwaterScreen" type="ColorRect" parent="UnderwaterPostProcess"]
+material = ExtResource("2_underwater_material")
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2

@@ -1,16 +1,17 @@
 shader_type spatial;
-render_mode blend_mix, depth_draw_always, cull_disabled, diffuse_burley, specular_schlick_ggx;
+render_mode blend_mix, depth_draw_never, cull_disabled, diffuse_burley, specular_schlick_ggx;
 
 // Adapted from Renka's Stylized Forest Water Shader (MIT, 2026).
-// SphereWorld changes: no global-Y assumptions, no planar vertex displacement,
-// local-normal depth/foam/caustic projection. Screen/depth reads make this a
-// transparent-pass material in Godot; SSR is not available for this shader.
+// SphereWorld adaptation: no global-Y assumptions and no planar vertex displacement.
+// The authored water shell can be viewed from either side. The output opacity is
+// deliberately separate from shallow/deep tint alpha so the inner shell is not opaque.
 
 group_uniforms Colors;
 uniform vec4 shallow_color : source_color = vec4(0.055, 0.25, 0.29, 0.16);
 uniform vec4 deep_color : source_color = vec4(0.006, 0.055, 0.075, 0.90);
 uniform float depth_distance : hint_range(0.1, 80.0, 0.1) = 12.0;
 uniform float beer_factor : hint_range(0.1, 5.0, 0.1) = 1.25;
+uniform float surface_opacity : hint_range(0.05, 1.0, 0.01) = 0.34;
 
 group_uniforms Refraction_and_Caustics;
 uniform float refraction_strength : hint_range(0.0, 0.5, 0.005) = 0.12;
@@ -93,7 +94,6 @@ void vertex() {
 	surface_axis_x_world_v = normalize(MODEL_MATRIX[0].xyz);
 	surface_axis_z_world_v = normalize(MODEL_MATRIX[2].xyz);
 	surface_uv_v = UV;
-	// Deliberately no per-axis vertex displacement: this mesh can follow a curved planet.
 }
 
 
@@ -106,8 +106,6 @@ void fragment() {
 		surface_normal_world = -surface_normal_world;
 	}
 
-	// Construct a tangent frame from the authored object's own axes, projected
-	// onto this fragment's local tangent plane. This is not world-up dependent.
 	vec3 tangent_world = surface_axis_x_world_v - surface_normal_world * dot(surface_axis_x_world_v, surface_normal_world);
 	if (length(tangent_world) < 0.001) {
 		tangent_world = surface_axis_z_world_v - surface_normal_world * dot(surface_axis_z_world_v, surface_normal_world);
@@ -115,7 +113,6 @@ void fragment() {
 	tangent_world = normalize(tangent_world);
 	vec3 bitangent_world = normalize(cross(surface_normal_world, tangent_world));
 
-	// Two scrolling normal layers provide small and large surface detail.
 	vec2 wave_uv_a = surface_uv_v * wave_scale + TIME * wave_speed;
 	vec2 wave_uv_b = surface_uv_v * (wave_scale * 1.37) - TIME * (wave_speed * 0.73) + vec2(0.37, 0.61);
 	vec3 wave_normal_a = texture(wave_noise_texture, wave_uv_a).rgb * 2.0 - 1.0;
@@ -128,7 +125,7 @@ void fragment() {
 	);
 	vec3 normal_delta_view = (VIEW_MATRIX * vec4(perturbed_normal_world - surface_normal_world, 0.0)).xyz;
 
-	// Sample opaque scene depth. Forward+ uses reverse-Z: zero is the far plane.
+	// Forward+ uses reverse-Z: zero is the far plane.
 	float raw_depth = textureLod(depth_texture, SCREEN_UV, 0.0).r;
 	float has_scene_geometry = step(0.000001, raw_depth);
 	vec3 scene_view_position = has_scene_geometry > 0.5
@@ -143,8 +140,6 @@ void fragment() {
 	float ray_depth = max(VERTEX.z - scene_view_position.z, 0.0);
 	float water_depth = mix(depth_distance * 2.0, mix(normal_depth, ray_depth, 0.28), valid_scene_sample);
 
-	// Refraction is depth-aware and distance-scaled. If the warped sample hits
-	// foreground geometry, it falls back to the unwarped screen pixel.
 	float camera_distance = max(-VERTEX.z, 0.5);
 	float refraction_depth_scale = clamp(water_depth / 0.75, 0.0, 1.0);
 	vec2 refraction_offset = normal_delta_view.xy * refraction_strength * refraction_depth_scale / camera_distance;
@@ -168,15 +163,11 @@ void fragment() {
 	);
 	final_water_depth = mix(final_water_depth, depth_distance * 2.0, 1.0 - has_scene_geometry);
 
-	// Beer-Lambert absorption: shallow water keeps the bottom visible; depth
-	// gradually replaces it with the darker water tint.
 	float normalized_depth = clamp(final_water_depth / depth_distance, 0.0, 1.0);
 	float absorption = 1.0 - exp(-normalized_depth * beer_factor * 2.5);
 	vec4 water_tint = mix(shallow_color, deep_color, absorption);
 	vec3 refracted_scene = textureLod(screen_texture, refracted_uv, 0.0).rgb;
 
-	// Caustics are projected in the local tangent frame, so the pattern follows
-	// curved water surfaces instead of assuming global XZ is the floor plane.
 	vec3 bottom_dx = dFdx(final_bottom_world_position);
 	vec3 bottom_dy = dFdy(final_bottom_world_position);
 	vec3 bottom_normal_world = normalize(cross(bottom_dx, bottom_dy));
@@ -196,8 +187,6 @@ void fragment() {
 	vec3 underwater_scene = refracted_scene + caustic_light * refracted_scene;
 	vec3 final_water_color = mix(underwater_scene, water_tint.rgb, water_tint.a);
 
-	// Contact foam is driven by actual opaque-scene depth along the local water
-	// normal, not by Fresnel. Pattern scale is measured in world units, not UV islands.
 	float shore_factor = 1.0 - smoothstep(0.0, foam_distance, final_water_depth);
 	vec2 surface_world_uv = vec2(
 		dot(surface_world_position, tangent_world),
@@ -217,5 +206,5 @@ void fragment() {
 	ROUGHNESS = mix(roughness, 0.68, foam_mask);
 	METALLIC = metallic;
 	SPECULAR = specular_strength;
-	ALPHA = 1.0;
+	ALPHA = surface_opacity;
 }
