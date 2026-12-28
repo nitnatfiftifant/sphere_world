@@ -75,7 +75,7 @@ adjustment_enabled = true
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_eq1eu"]
 shader = ExtResource("3_yy0t1")
-shader_parameter/panini_amount = 0.3310000157225
+shader_parameter/panini_amount = 0.331
 shader_parameter/zoom_compensation = 1.5
 shader_parameter/target_vertical_fov_degrees = 100.0
 
@@ -501,6 +501,8 @@ mouse_filter = 2
 transform = Transform3D(-0.24364622, -0.17750199, -0.95348287, 0, 0.9831097, -0.18301737, 0.9698642, -0.04459149, -0.23953097, -330.6468, -906.1543, -698.9005)
 sprint_speed = 50.0
 jump_velocity = 50.0
+swim_speed = 40.0
+swim_vertical_speed = 30.0
 planet = NodePath("..")
 align_speed = 30.0
 
