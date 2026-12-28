@@ -5,10 +5,11 @@ const WATER_CONTROLLER_SCENE: PackedScene = preload("res://systems/water/water_c
 const TREE_COLLISION_MANAGER_SCRIPT: Script = preload("res://environment/runtime/sw_tree_collision_manager.gd")
 
 var _unshaded_material_cache: Dictionary = {}
+var _unshaded_mesh_cache: Dictionary = {}
 
 
 func _enter_tree() -> void:
-	# Disable the old fixed-size / worker-thread collision pool before
+	# Disable the legacy fixed-size / worker-thread collision pool before
 	# MeshesTrees._ready() runs. The replacement reads the current MMI buffers.
 	if Engine.is_editor_hint():
 		return
@@ -32,31 +33,79 @@ func _apply_unshaded_tree_materials() -> void:
 		return
 
 	_unshaded_material_cache.clear()
+	_unshaded_mesh_cache.clear()
 	var changed_surfaces := 0
+	var changed_multimeshes := 0
+
 	for child in generated.get_children():
 		if not (child is MultiMeshInstance3D):
 			continue
 		var mmi := child as MultiMeshInstance3D
-		if mmi.multimesh == null or mmi.multimesh.mesh == null:
+		var source_multimesh := mmi.multimesh
+		if source_multimesh == null or source_multimesh.mesh == null:
 			continue
-		var mesh := mmi.multimesh.mesh
-		for surface_index in mesh.get_surface_count():
-			var source := mesh.surface_get_material(surface_index)
-			if not (source is BaseMaterial3D):
+
+		var source_mesh := source_multimesh.mesh
+		# All current tree and bush sources are ArrayMesh resources. Restrict this
+		# path to ArrayMesh so surface_set_material() is statically available and
+		# does not accidentally call a MeshInstance3D-only API on the MMI.
+		if not (source_mesh is ArrayMesh):
+			push_warning("[SW Tree Visuals] Mesh '%s' is not an ArrayMesh; material conversion skipped." % source_mesh.resource_name)
+			continue
+		var array_mesh := source_mesh as ArrayMesh
+		var mesh_key := array_mesh.get_instance_id()
+		var unshaded_mesh := _unshaded_mesh_cache.get(mesh_key) as ArrayMesh
+
+		if unshaded_mesh == null:
+			var duplicated_mesh := array_mesh.duplicate(true) as ArrayMesh
+			if duplicated_mesh == null:
+				push_warning("[SW Tree Visuals] Could not duplicate mesh '%s'; leaving its materials unchanged." % source_mesh.resource_name)
 				continue
-			var source_material := source as BaseMaterial3D
-			var cache_key := source_material.get_instance_id()
-			var unshaded: StandardMaterial3D
-			if _unshaded_material_cache.has(cache_key):
-				unshaded = _unshaded_material_cache[cache_key] as StandardMaterial3D
+
+			var mesh_was_changed := false
+			for surface_index in source_mesh.get_surface_count():
+				var source := source_mesh.surface_get_material(surface_index)
+				if not (source is BaseMaterial3D):
+					continue
+
+				var source_material := source as BaseMaterial3D
+				if source_material.shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED \
+					and source_material.cull_mode == BaseMaterial3D.CULL_DISABLED:
+					continue
+
+				var material_key := source_material.get_instance_id()
+				var unshaded: StandardMaterial3D
+				if _unshaded_material_cache.has(material_key):
+					unshaded = _unshaded_material_cache[material_key] as StandardMaterial3D
+				else:
+					unshaded = _make_unshaded_copy(source_material)
+					_unshaded_material_cache[material_key] = unshaded
+
+				duplicated_mesh.surface_set_material(surface_index, unshaded)
+				changed_surfaces += 1
+				mesh_was_changed = true
+
+			if not mesh_was_changed:
+				_unshaded_mesh_cache[mesh_key] = array_mesh
+				unshaded_mesh = array_mesh
 			else:
-				unshaded = _make_unshaded_copy(source_material)
-				_unshaded_material_cache[cache_key] = unshaded
-			mmi.set_surface_override_material(surface_index, unshaded)
-			changed_surfaces += 1
+				_unshaded_mesh_cache[mesh_key] = duplicated_mesh
+				unshaded_mesh = duplicated_mesh
+
+		if unshaded_mesh != source_mesh:
+			# MultiMeshInstance3D is a GeometryInstance3D, not a MeshInstance3D.
+			# It has no per-surface override API. Give this instance a private
+			# MultiMesh resource whose Mesh has the modified surface materials.
+			var duplicated_multimesh := source_multimesh.duplicate() as MultiMesh
+			if duplicated_multimesh == null:
+				push_warning("[SW Tree Visuals] Could not duplicate MultiMesh '%s'." % mmi.name)
+				continue
+			duplicated_multimesh.mesh = unshaded_mesh
+			mmi.multimesh = duplicated_multimesh
+			changed_multimeshes += 1
 
 	if changed_surfaces > 0:
-		print("[SW Tree Visuals] Applied unshaded, double-sided material overrides to %d tree/bush surfaces. Source textures and alpha-scissor settings were preserved." % changed_surfaces)
+		print("[SW Tree Visuals] Applied unshaded, double-sided materials to %d surface(s) across %d MultiMesh instance(s). Source meshes/materials were left unchanged." % [changed_surfaces, changed_multimeshes])
 
 
 func _make_unshaded_copy(source: BaseMaterial3D) -> StandardMaterial3D:

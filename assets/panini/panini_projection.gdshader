@@ -1,47 +1,57 @@
 shader_type canvas_item;
 
-uniform sampler2D screen_texture : hint_screen_texture, filter_linear_mipmap;
-uniform float panini_amount : hint_range(0.0, 1.0) = 0.6;
-uniform float zoom_compensation : hint_range(0.8, 1.5) = 1.15;
+// Basic Pannini inverse projection.
+// The controller expands the source Camera3D FOV so the complete warped
+// rectangle is sampled from valid source pixels. The values in level.tscn
+// (panini_amount and zoom_compensation) can remain unchanged.
+
+uniform sampler2D screen_texture : hint_screen_texture, repeat_disable, filter_linear;
+uniform float panini_amount : hint_range(0.0, 1.0) = 0.331;
+uniform float zoom_compensation : hint_range(0.5, 2.0, 0.01) = 1.5;
+uniform float target_vertical_fov_degrees : hint_range(10.0, 150.0, 0.1) = 100.0;
 
 void fragment() {
-	// 1. Нормализуем UV в диапазон [-1, 1]
-	vec2 p = (UV - 0.5) * 2.0;
-	
-	// 2. Соотношение сторон (ширина / высота)
-	float aspect = SCREEN_PIXEL_SIZE.y / SCREEN_PIXEL_SIZE.x;
-	
-	// 3. Приводим прямоугольник экрана к идеальному квадрату [-1, 1]
-	// Это гарантирует, что математика Панини не будет искажать одну из осей
-	float max_dim = max(aspect, 1.0);
-	p *= vec2(aspect, 1.0) / max_dim;
-	
-	float r2 = dot(p, p);
-	float d = panini_amount;
-	vec2 u = p;
-	
-	// 4. Аналитическое обратное преобразование Панини (без циклов, 100% точность)
-	if (r2 > 1e-6 && d > 1e-6) {
-		float r = sqrt(r2);
-		float discriminant = (1.0 + d) * (1.0 + d) - 4.0 * d * r2;
-		
-		if (discriminant > 0.0) {
-			float r_persp = ((1.0 + d) - sqrt(discriminant)) / (2.0 * r);
-			u = p * (r_persp / r);
-		}
-	}
-	
-	// 5. Возвращаем исходное соотношение сторон (растягиваем квадрат обратно в прямоугольник)
-	u *= max_dim / vec2(aspect, 1.0);
-	
-	// 6. Переводим обратно в диапазон UV [0, 1]
-	vec2 source_uv = u * 0.5 + 0.5;
-	
-	// 7. Компенсация зума (масштабирование от центра экрана)
-	source_uv = (source_uv - 0.5) * zoom_compensation + 0.5;
-	
-	// 8. Жесткий clamp предотвращает любые черные края из-за погрешностей float
-	source_uv = clamp(source_uv, 0.0, 1.0);
-	
-	COLOR = texture(screen_texture, source_uv);
+	float aspect = SCREEN_PIXEL_SIZE.y / max(SCREEN_PIXEL_SIZE.x, 0.000001);
+	float d = max(panini_amount, 0.0);
+	float zoom = max(zoom_compensation, 0.001);
+
+	// This is the intended output FOV. zoom_compensation widens that view,
+	// rather than pushing UVs outside the source image and clamping them.
+	float target_tan_v = tan(radians(target_vertical_fov_degrees) * 0.5) * zoom;
+	float target_tan_h = target_tan_v * aspect;
+
+	// Compute the horizontal edge angle of the target perspective view.
+	float cos_edge = inversesqrt(1.0 + target_tan_h * target_tan_h);
+	float sin_edge = target_tan_h * cos_edge;
+	float edge_scale = (d + 1.0) / max(d + cos_edge, 0.000001);
+
+	// Plane-space limits of the Panini output rectangle.
+	float h_limit = edge_scale * sin_edge;
+	float v_limit = target_tan_v;
+	float h = (SCREEN_UV.x * 2.0 - 1.0) * h_limit;
+	float v = (SCREEN_UV.y * 2.0 - 1.0) * v_limit;
+
+	// Inverse horizontal Panini mapping (the quadratic solution from the
+	// original Pannini projection paper).
+	float k = (h * h) / ((d + 1.0) * (d + 1.0));
+	float discriminant = k * k * d * d - (k + 1.0) * (k * d * d - 1.0);
+	discriminant = max(discriminant, 0.0);
+	float cos_phi = clamp((-k * d + sqrt(discriminant)) / (k + 1.0), -1.0, 1.0);
+	float scale = (d + 1.0) / max(d + cos_phi, 0.000001);
+	float phi = atan(h, scale * cos_phi);
+	float theta = atan(v / scale);
+
+	// The input camera must render a wider rectilinear frustum than the final
+	// Panini view. Its vertical tangent is derived from the same edge geometry
+	// and is kept in sync by panini_projection_controller.gd.
+	float source_tan_v = target_tan_v / max(edge_scale * cos_edge, 0.000001);
+	float source_tan_h = source_tan_v * aspect;
+	float source_x = tan(phi) / max(source_tan_h, 0.000001);
+	float source_y = tan(theta) / max(cos(phi) * source_tan_v, 0.000001);
+
+	vec2 source_uv = vec2(source_x, source_y) * 0.5 + 0.5;
+	source_uv = clamp(source_uv, vec2(0.001), vec2(0.999));
+
+	// Explicit LOD 0 avoids implicit mip selection from the nonlinear UV warp.
+	COLOR = textureLod(screen_texture, source_uv, 0.0);
 }

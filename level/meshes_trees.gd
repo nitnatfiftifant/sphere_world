@@ -59,7 +59,7 @@ const PLAYER_UPDATE_DISTANCE_SQ := 4.0
 @export var _generate: bool = false : set = _on_generate
 @export var _clear: bool = false : set = _on_clear
 
-# opens without invalid-property warnings. They are intentionally not used.
+# Opens without invalid-property warnings. They are intentionally not used.
 
 var _generated_node: Node3D
 var _runtime_collisions_root: Node3D
@@ -350,15 +350,20 @@ func _mesh_surface_has_scatter_payload(mesh: Mesh, surface_index: int) -> bool:
 	return not vertices.is_empty() and custom0.size() == vertices.size() * SCATTER_WORD_COUNT
 
 func _read_triangle_words(custom0: PackedFloat32Array, i0: int, i1: int, i2: int) -> PackedInt32Array:
+	# These values are packed 16-bit bitfields, not interpolated scalar data.
+	# Decode each corner independently and keep only bits shared by all three
+	# vertices. The Blender exporter writes the same FACE-domain mask to every
+	# loop of a face, so valid face tags survive this conservative intersection.
 	var words := PackedInt32Array()
 	words.resize(SCATTER_WORD_COUNT)
 	for word_index in SCATTER_WORD_COUNT:
-		var average := (
-			custom0[i0 * SCATTER_WORD_COUNT + word_index]
-			+ custom0[i1 * SCATTER_WORD_COUNT + word_index]
-			+ custom0[i2 * SCATTER_WORD_COUNT + word_index]
-		) / 3.0
-		words[word_index] = clampi(roundi(average * SCATTER_FLOAT_SCALE), 0, 65535)
+		var offset0 := i0 * SCATTER_WORD_COUNT + word_index
+		var offset1 := i1 * SCATTER_WORD_COUNT + word_index
+		var offset2 := i2 * SCATTER_WORD_COUNT + word_index
+		var word0 := clampi(roundi(custom0[offset0] * SCATTER_FLOAT_SCALE), 0, 65535)
+		var word1 := clampi(roundi(custom0[offset1] * SCATTER_FLOAT_SCALE), 0, 65535)
+		var word2 := clampi(roundi(custom0[offset2] * SCATTER_FLOAT_SCALE), 0, 65535)
+		words[word_index] = word0 & word1 & word2
 	return words
 
 func _mask_matches(words: PackedInt32Array, allowed_tags: PackedInt32Array) -> bool:
@@ -367,6 +372,7 @@ func _mask_matches(words: PackedInt32Array, allowed_tags: PackedInt32Array) -> b
 	if words.size() != SCATTER_WORD_COUNT:
 		return false
 
+	# Allowed tags are alternatives: any listed tag permits placement.
 	for tag_value in allowed_tags:
 		var tag := int(tag_value)
 		if tag < 0 or tag >= SCATTER_TAG_COUNT:
@@ -478,6 +484,10 @@ func _generate_scatter() -> void:
 	var eligible_area := 0.0
 	var source_triangle_count := 0
 	var invalid_surface_count := 0
+	var tag_triangle_counts := PackedInt32Array()
+	tag_triangle_counts.resize(SCATTER_TAG_COUNT)
+	var model_eligible_triangle_counts := PackedInt32Array()
+	model_eligible_triangle_counts.resize(models.size())
 	var scatter_inverse := global_transform.affine_inverse()
 
 	for mesh_instance in mesh_instances:
@@ -509,11 +519,16 @@ func _generate_scatter() -> void:
 					continue
 
 				var words := _read_triangle_words(custom0, i0, i1, i2)
+				for tag_index in SCATTER_TAG_COUNT:
+					if (words[tag_index >> 4] & (1 << (tag_index & 15))) != 0:
+						tag_triangle_counts[tag_index] += 1
+
 				var eligible_models := PackedInt32Array()
 				for model_index in models.size():
 					var allowed_tags: PackedInt32Array = models[model_index]["allowed_tags"]
 					if _mask_matches(words, allowed_tags):
 						eligible_models.append(model_index)
+						model_eligible_triangle_counts[model_index] += 1
 				if eligible_models.is_empty():
 					continue
 
@@ -532,6 +547,18 @@ func _generate_scatter() -> void:
 
 	if invalid_surface_count > 0:
 		push_warning("[Scatter] Skipped %d target surface(s) without the four-channel Scatter payload." % invalid_surface_count)
+
+	var found_tags := PackedStringArray()
+	for tag_index in SCATTER_TAG_COUNT:
+		if tag_triangle_counts[tag_index] > 0:
+			found_tags.append("%02d:%d" % [tag_index, tag_triangle_counts[tag_index]])
+	print("[Scatter] Imported GLB mask coverage: %s." % (", ".join(found_tags) if not found_tags.is_empty() else "no active tags"))
+
+	var eligible_model_summary := PackedStringArray()
+	for model_index in models.size():
+		eligible_model_summary.append("%s=%d" % [String(models[model_index]["name"]), model_eligible_triangle_counts[model_index]])
+	print("[Scatter] Eligible source triangles per model: %s." % ", ".join(eligible_model_summary))
+
 	if triangles.is_empty() or eligible_area <= 0.01:
 		push_error("[Scatter] No triangles match the current Scatter rules. Previous generated instances were kept.")
 		return
@@ -760,16 +787,10 @@ func _infer_mesh_name(mesh: Mesh) -> String:
 	return mesh.resource_path.get_file().get_basename()
 
 func _apply_psx_tree_material(mmi: MultiMeshInstance3D, mesh: Mesh) -> void:
+	# Retained as a compatibility hook. Tree visuals are now made unshaded by
+	# the level's safe, per-resource material copy; this function does not mutate
+	# imported mesh or material resources at runtime.
 	if mesh.get_surface_count() == 0:
-		return
-	var base_material := mesh.surface_get_material(0)
-	var albedo_texture: Texture2D
-	var alpha_scissor := 0.25
-	if base_material is BaseMaterial3D:
-		var base := base_material as BaseMaterial3D
-		albedo_texture = base.albedo_texture
-		alpha_scissor = base.alpha_scissor_threshold
-	if albedo_texture == null:
 		return
 
 func _init_collision_pool() -> void:

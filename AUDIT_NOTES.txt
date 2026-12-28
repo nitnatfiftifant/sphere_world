@@ -1,0 +1,34 @@
+SphereWorld audit notes (repository snapshot checked 2026-12-28)
+
+1. MultiMeshInstance3D is not MeshInstance3D. It has no
+   set_surface_override_material() method. The failed call was inside
+   level.gd::_apply_unshaded_tree_materials(), before water/tree runtime systems
+   were installed from level.gd::_ready(). That exception could abort setup.
+
+2. Current Generated MMI transforms are baked into level.tscn. Blender face
+   mask edits cannot change them until GLB reimport + _generate + scene save.
+   Current main snapshot had 9,019 Generated instances and a 10,091-placement
+   placement_database.tres, so the latter is stale and must not be used as the
+   authority for current visual placements.
+
+3. The inspected committed Untitled.glb was older than the latest repository
+   commits. It cannot prove the contents of the user's newer local Blender file.
+   Earlier byte-level inspection of that committed GLB found the same encoded
+   face mask at all three vertices of every triangle. Thus averaging had not
+   corrupted that specific export, but bitfield AND is the correct robust
+   decoder and is implemented here.
+
+4. The current global allowed tag list is [0, 1, 2], and per-mesh rules are
+   empty. The matcher uses OR semantics: any one allowed tag permits placement.
+
+5. Panini's previous shader used radial compression of both screen axes. That
+   is not the basic Pannini cylindrical perspective projection. The supplied
+   version implements its inverse mapping and uses explicit screen-texture
+   LOD 0. The controller expands the camera frustum to cover the output domain.
+
+6. Planet terrain currently uses world_texture_scale=0.01 and 128x128 texture
+   array layers. One complete repeat therefore spans 100 world units and one
+   source texel spans about 0.78125 world units. Raising scale improves close
+   texel density but repeats more often. Mipmaps are required for stable distant
+   sampling; distant averaging is the expected result of minification, not a
+   broken mipmap setting.

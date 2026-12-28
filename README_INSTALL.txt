@@ -1,69 +1,85 @@
-SphereWorld water / movement / tree runtime update
-=================================================
+SphereWorld: Water / Trees / Panini update
 
-This update is based on the current main branch files inspected on 2026-12-28.
-It does NOT modify level.tscn, player.tscn, water_surface_material.tres,
-underwater_post_process_material.tres, species_library.tres, or placement_database.tres.
+Содержимое
+----------
+level/level.gd
+  Исправляет применение unshaded-материалов на MultiMeshInstance3D.
+  Вместо несуществующего set_surface_override_material() создаёт копии
+  ArrayMesh и MultiMesh, не мутируя импортированные исходные ресурсы.
+  Сохраняет существующие water controller и tree collision manager hooks.
 
-REPLACE these existing files:
+level/meshes_trees.gd
+  Полная замена Scatter-скрипта. Декодирует 16-битные маски как битовые поля:
+  для трёх вершин треугольника берётся AND соответствующих слов. Это не даёт
+  интерполяции/усреднению создавать несуществующие биты. Добавляет логи
+  фактического покрытия тегов и числа допустимых треугольников по каждой модели.
 
-  level/level.gd
-  code/character_controller.gd
-  systems/water/shaders/water_surface.gdshader
-  systems/water/water_controller.gd
-  systems/water/water_controller.tscn
+assets/panini/panini_projection.gdshader
+assets/panini/panini_projection_controller.gd
+  Настоящее обратное преобразование базовой Panini projection и синхронизация
+  исходного FOV Camera3D. Screen texture читается через textureLod(..., 0.0),
+  без автоматического выбора размытого mip-уровня.
 
-ADD this new file:
+Установка
+---------
+1. Сделайте резервную копию текущих level.gd и meshes_trees.gd.
+2. Замените их файлами из архива по тем же путям:
+     res://level/level.gd
+     res://level/meshes_trees.gd
+3. Замените:
+     res://assets/panini/panini_projection.gdshader
+4. Добавьте новый файл:
+     res://assets/panini/panini_projection_controller.gd
+5. В level.tscn выберите CanvasLayer PaniniPostProcess и назначьте ему Script:
+     res://assets/panini/panini_projection_controller.gd
+   NodePath по умолчанию уже совпадают с текущей сценой:
+     ../Player/Head/Camera3D
+     PaniniScreen
+6. Не меняйте значения Panini в материале: panini_amount=0.331 и
+   zoom_compensation=1.5 сохраняются. Контроллер считает исходный Camera3D FOV
+   (сейчас 100 градусов) целевым FOV и временно расширяет фактический FOV.
+   При скрытии PaniniPostProcess исходный FOV восстанавливается.
+7. Сначала проверьте Panini с текущими настройками: шейдер больше не читает
+   размытые mip-уровни экранной текстуры. Если после этого всё ещё не хватает
+   чёткости, можно отдельно попробовать Project Settings > Rendering > Scaling
+   3D: Mode = Bilinear, Scale = 1.25. Это supersampling 3D-буфера примерно в
+   1.56 раза по числу пикселей и заметно дороже; это дополнительная настройка,
+   а не обязательная часть исправления Panini.
+8. Перезапустите сцену. В редакторе и при запуске level.gd применит unshaded
+   копии материалов к деревьям и кустам. Исходные .tres не изменяются.
 
-  environment/runtime/sw_tree_collision_manager.gd
+Scatter: обязательная последовательность обновления
+---------------------------------------------------
+Изменение маски в Blender само по себе НЕ перемещает уже сохранённые MMI.
+Нужно пересобрать размещения:
 
-No manual node insertion is needed. The existing level.gd script is attached to
-the root of level.tscn. It now:
+1. В Blender после перекраски Scatter запустите SphereWorld > Prepare for
+   Godot Export (swp.prepare_export) на актуальном World Root.
+2. Перезапишите экспортируемый GLB по пути:
+     res://assets/sphere_terrain/Untitled.glb
+3. В Godot дождитесь завершения импорта Untitled.glb.
+4. Откройте level.tscn, выберите Level/Bioms/MeshesTrees и включите действие
+   _generate в Inspector. Дождитесь сообщения [Scatter] Placed ...
+5. Сохраните level.tscn. Только после этого Generated содержит новые позиции.
 
-  - applies unshaded, double-sided material overrides to the existing tree and
-    bush MultiMesh surfaces in the editor and at runtime;
-  - creates the WaterController at runtime without assigning or replacing the
-    water mesh's ShaderMaterial;
-  - disables the old generic tree collider pool and installs the replacement
-    manager that reads the current Generated MultiMeshes and the per-species
-    collision profiles.
+Важно о правилах тегов:
+- allowed_scatter_tags = [0, 1, 2] означает OR: достаточно любого одного тега.
+- scatter_tags_by_mesh сейчас пустой, поэтому все 44 вида наследуют общий список.
+- Чтобы исключить деревья из воды, на водных гранях должны отсутствовать ВСЕ
+  теги, входящие в разрешённый список конкретной модели.
+- Если генератор сообщает No triangles match, старые Generated размещения
+  намеренно сохраняются, чтобы не удалять рабочий результат при ошибке.
 
-Water material:
-  - Keep your existing manual material assignment on SW Water Authoring.
-  - Keep water_surface_material.tres exactly as it is. All current values in it
-    are preserved.
-  - A new shader uniform `surface_opacity` defaults to 0.34. It is separate
-    from shallow_color.a/deep_color.a so the inside of the shell is not forced
-    to render fully opaque. It can be adjusted in the ShaderMaterial inspector.
-  - The underwater post-process material is not modified. The new controller
-    displays it through a CanvasLayer with BackBufferCopy (full viewport),
-    above the existing Panini and PSX layers.
+Проверяйте логи:
+  [Scatter] Imported GLB mask coverage: ...
+  [Scatter] Eligible source triangles per model: ...
+  [Scatter] Placed ...
 
-Water interaction:
-  - No Area3D, VHACD, generated collision volume, surface classification, or
-    material assignment is used.
-  - The controller reads the inner/outer radial bounds of the existing thick
-    spherical water mesh. It uses this radial band for swimming and camera
-    underwater state.
-  - Space swims toward the inner shell boundary. Shift dives outward while in
-    water. WASD controls tangential movement.
-
-Jump:
-  - Existing scene overrides are untouched. In particular sprint_speed,
-    jump_velocity, and GravityCharacter.align_speed remain as serialized in
-    level.tscn.
-  - The controller adds a 0.16 s jump buffer, 0.18 s coyote time, and 1.2 m
-    floor snap. It also calls apply_floor_snap while falling/grounded.
-
-Trees:
-  - Source meshes/material resources are not edited. Per-instance surface
-    overrides preserve albedo textures, alpha scissor, UV settings, and vertex
-    color settings while switching to unshaded + cull-disabled rendering.
-  - Tree colliders are built from SWEnvironmentSpecies.collision_parts and
-    inherit each MultiMesh instance's actual scale.
-  - Bush species with CollisionProfile.NONE remain collisionless.
-  - The replacement manager reads the current Generated MultiMeshes. It does
-    not read the currently stale placement_database.tres.
-
-Install by copying the files to the paths above, then reopen level.tscn.
-No Blender re-export or scatter regeneration is required for these changes.
+Проверка и ограничения
+---------------------
+Пакет не содержит level.tscn и не меняет параметры камеры, Scatter density,
+scale, sprint/jump и материалы планеты. Все имеющиеся значения сцены остаются.
+Проверены математические граничные случаи обратной Panini-проекции, включая
+тождественный случай panini_amount=0 и zoom_compensation=1.
+Godot 4.8 в рабочей среде недоступен: запуск сцен, компиляция GDScript и
+проверка рендеринга в самой игре не выполнялись.
