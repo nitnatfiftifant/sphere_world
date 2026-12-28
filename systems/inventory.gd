@@ -1,4 +1,3 @@
-class_name Inventory
 extends RefCounted
 
 ## Простой инвентарь: список стаков + вес. Без UI.
